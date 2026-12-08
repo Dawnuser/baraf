@@ -1,0 +1,261 @@
+"""Where snow can rest: window tops, taskbar, bottom screen.
+
+What: polls Windows for the horizontal surfaces snow lands on.
+Why: pile physics needs real geometry — EnumWindows gives window tops the
+same way Snowhush's tracker does (behavior only, no code reused), the
+taskbar is a special window, and the screen bottom is the final shelf.
+"""
+
+from dataclasses import dataclass
+
+import ctypes
+import win32api
+import win32con
+import win32gui
+from ctypes import wintypes
+
+from . import config
+
+
+@dataclass
+class Shelf:
+    """One horizontal resting surface.
+
+    What: left/right span in pixels, the y of the surface top, and a role
+    ('bottom' for the base shelf — taskbar or screen base — '' otherwise).
+    Why: a flat shelf is all pile.py needs to stack snow on — windows,
+    taskbar, and screen bottom all reduce to this one shape, and the role
+    lets the pile follow the base shelf even as the taskbar slides.
+    """
+
+    left: int
+    right: int
+    y: int
+    role: str = ""
+
+
+def system_scale() -> float:
+    """Return the system DPI scale (1.0 at 100%, 1.5 at 150%).
+
+    What: reads the system DPI over 96.
+    Why: Win32 reports physical pixels while Qt draws in logical pixels —
+    every rect crossing that boundary must be divided by this, or shelves
+    misalign on scaled displays.
+    """
+    try:
+        return ctypes.windll.user32.GetDpiForSystem() / 96.0
+    except Exception:
+        return 1.0
+
+
+def _physical_virtual_screen() -> tuple:
+    """Return the raw virtual-screen rect in physical pixels.
+
+    What: the union of ALL monitors straight from system metrics.
+    Why: visibility math (is the taskbar really showing?) needs physical
+    pixels before anything is scaled for drawing.
+    """
+    return (win32api.GetSystemMetrics(76),
+            win32api.GetSystemMetrics(77),
+            win32api.GetSystemMetrics(78),
+            win32api.GetSystemMetrics(79))
+
+
+def _to_logical(rect: tuple) -> tuple:
+    """Convert a Win32 physical-pixel rect to Qt logical pixels.
+
+    What: divides every edge by the system scale.
+    Why: one funnel for the unit conversion keeps paint, shelves, flakes,
+    and cursor all speaking Qt's language.
+    """
+    s = system_scale()
+    return tuple(int(round(v / s)) for v in rect)
+
+
+def virtual_screen() -> tuple:
+    """Return (left, top, width, height) of the whole virtual screen.
+
+    What: the union of ALL monitors in Qt logical pixels, which can start
+    at negative x when a second monitor sits left of the primary.
+    Why: window rects live in virtual coords — shelves and flakes must too,
+    or piles misalign the moment a second monitor exists.
+    """
+    return _to_logical(_physical_virtual_screen())
+
+
+def get_window_tops(exclude_title: str = "baraf") -> list:
+    """Collect the top edge of every visible, non-minimized window.
+
+    What: EnumWindows filter — visible, not iconic, sane size, not our own
+    overlay — returning one Shelf per top edge, shrunk by LEDGE_INSET.
+    Why: snow settles on window tops, so each frame needs the live set;
+    excluding our overlay stops snow piling on itself, and the inset keeps
+    drifts off the very edge pixels the way a real ledge sheds them.
+    """
+    tops = []
+
+    def callback(hwnd, _extra):
+        if not win32gui.IsWindowVisible(hwnd):
+            return
+        if win32gui.IsIconic(hwnd):
+            return
+        if win32gui.GetWindowText(hwnd) == exclude_title:
+            return
+        left, top, right, bottom = _to_logical(
+            win32gui.GetWindowRect(hwnd))
+        if right - left < 50 or bottom - top < 50:
+            return
+        inset = int(config.LEDGE_INSET)
+        if right - left < 2 * inset + 8:
+            return
+        tops.append(Shelf(left=left + inset, right=right - inset, y=top))
+
+    win32gui.EnumWindows(callback, None)
+    return tops
+
+
+# SHAppBarMessage words for asking Windows about the taskbar itself.
+ABM_GETSTATE = 4
+ABM_GETTASKBARPOS = 5
+ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM = 0, 1, 2, 3
+
+
+class _AppBarData(ctypes.Structure):
+    """Mirror of the Win32 APPBARDATA struct for the taskbar query.
+
+    What: the struct SHAppBarMessage fills in with edge and rect.
+    Why: ctypes needs the exact memory layout to talk to shell32 — this is
+    the price of asking Windows directly instead of guessing from pixels.
+    """
+
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("hWnd", wintypes.HWND),
+        ("uCallbackMessage", wintypes.UINT),
+        ("uEdge", wintypes.UINT),
+        ("rc", wintypes.RECT),
+        ("lParam", wintypes.LPARAM),
+    ]
+
+
+def taskbar_geometry() -> dict | None:
+    """Ask Windows where the taskbar is and whether it is showing.
+
+    What: returns edge, rect, and visible-right-now for the taskbar, or
+    None when the query fails.
+    Why: auto-hidden taskbars slide in and out — the live rect says where
+    it is THIS frame, so piled snow can ride it up and tumble when it
+    retracts instead of floating where the bar used to be.
+    """
+    try:
+        shell32 = ctypes.windll.shell32
+        abd = _AppBarData()
+        abd.cbSize = ctypes.sizeof(_AppBarData)
+        shell32.SHAppBarMessageW(ABM_GETTASKBARPOS, ctypes.byref(abd))
+        left, top = abd.rc.left, abd.rc.top
+        right, bottom = abd.rc.right, abd.rc.bottom
+    except Exception:
+        return None
+    if right <= left or bottom <= top:
+        return None
+    edges = {ABE_LEFT: "left", ABE_TOP: "top",
+             ABE_RIGHT: "right", ABE_BOTTOM: "bottom"}
+    vx, vy, vw, vh = _physical_virtual_screen()
+    if abd.uEdge == ABE_BOTTOM:
+        visible = (vy + vh - top) >= 8
+    elif abd.uEdge == ABE_TOP:
+        visible = (bottom - vy) >= 8
+    elif abd.uEdge == ABE_LEFT:
+        visible = (right - vx) >= 8
+    elif abd.uEdge == ABE_RIGHT:
+        visible = (vx + vw - left) >= 8
+    else:
+        visible = True
+    return {"edge": edges.get(abd.uEdge, "bottom"),
+            "rect": _to_logical((left, top, right, bottom)),
+            "visible": visible}
+
+
+def get_taskbar_shelf() -> Shelf | None:
+    """Return the taskbar's top edge as a shelf, or None if hidden.
+
+    What: finds the Shell_TrayWnd window and reads its top edge.
+    Why: the taskbar is just another window to Windows, but it is always
+    there, so it gets its own lookup instead of relying on EnumWindows.
+    """
+    hwnd = win32gui.FindWindow("Shell_TrayWnd", None)
+    if not hwnd:
+        return None
+    left, top, right, _bottom = _to_logical(win32gui.GetWindowRect(hwnd))
+    return Shelf(left=left, right=right, y=top, role="bottom")
+
+
+def get_shelves(exclude_title: str = "baraf") -> list:
+    """Return all v1 shelves: window tops, taskbar top, screen bottom.
+
+    What: merges window tops, the taskbar shelf, and a full-width shelf at
+    the screen bottom into one list.
+    Why: the engine asks one question per frame — "what can this flake land
+    on?" — and this single list is the whole answer.
+    """
+    vx, vy, vw, vh = virtual_screen()
+    shelves = get_window_tops(exclude_title=exclude_title)
+    geo = taskbar_geometry()
+    if geo is not None and geo["edge"] == "bottom" and geo["visible"]:
+        left, top, right, _bottom = geo["rect"]
+        shelves.append(Shelf(left=left, right=right, y=top, role="bottom"))
+    elif geo is None:
+        taskbar = get_taskbar_shelf()
+        if taskbar is not None:
+            shelves.append(taskbar)
+        else:
+            shelves.append(Shelf(left=vx, right=vx + vw, y=vy + vh,
+                                 role="bottom"))
+    else:
+        shelves.append(Shelf(left=vx, right=vx + vw, y=vy + vh,
+                             role="bottom"))
+    return shelves
+
+
+def monitor_rects() -> list:
+    """Return one (left, top, right, bottom) rect per connected monitor.
+
+    What: enumerates display monitors and takes each one's full rect.
+    Why: fullscreen detection must work on ANY monitor — a game on the
+    secondary screen should pause the snow just like one on the primary.
+    """
+    try:
+        user32 = ctypes.windll.user32
+        rects = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                            ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+        def _collect(_hmon, _hdc, rect, _lparam):
+            rects.append((rect.contents.left, rect.contents.top,
+                          rect.contents.right, rect.contents.bottom))
+            return True
+
+        user32.EnumDisplayMonitors(None, None, _collect, 0)
+        return [_to_logical(r) for r in rects]
+    except Exception:
+        return []
+
+
+def is_fullscreen() -> bool:
+    """Check whether the foreground window covers any monitor fully.
+
+    What: compares the foreground window rect against every monitor rect.
+    Why: the engine pauses rendering while a game or video owns a screen,
+    so baraf never costs frames when it matters — on either monitor.
+    """
+    hwnd = win32gui.GetForegroundWindow()
+    if not hwnd:
+        return False
+    try:
+        fl, ft, fr, fb = _to_logical(win32gui.GetWindowRect(hwnd))
+    except win32gui.error:
+        return False
+    for (l, t, r, b) in monitor_rects():
+        if fl <= l and ft <= t and fr >= r and fb >= b:
+            return True
+    return False

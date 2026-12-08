@@ -1,0 +1,147 @@
+"""Settled snow: per-column heights on each shelf.
+
+What: the Pile remembers a height per column of every shelf (Snowhush-style
+columns, wider here to stay cheap in Python) and answers where a flake at
+some x comes to rest.
+Why: columns let drifts mound unevenly along a window top instead of rising
+as one flat bar — uneven is what reads as snow.
+"""
+
+import math
+
+from . import config
+from .desktop import Shelf
+
+# Height added to one column by a single settled flake, in pixels.
+PER_FLAKE_HEIGHT = 0.5
+
+
+class Pile:
+    """Snow depth per column of every shelf, keyed by a stable shelf key.
+
+    What: maps a key (the shelf's role, or its window index) to a list of
+    column heights, each capped at PILE_MAX_HEIGHT.
+    Why: the base shelf keeps role 'bottom' whether it is the taskbar or the
+    screen base — keying by role lets piled snow ride the taskbar up instead
+    of vanishing every time it slides.
+    """
+
+    def __init__(self) -> None:
+        """Start with no snow anywhere.
+
+        What: creates the empty height map.
+        Why: a fresh run begins clean — depth only ever grows from settled
+        flakes or shrinks from slide-offs.
+        """
+        self.heights: dict = {}
+
+    def _columns(self, key: str, shelf: Shelf) -> list:
+        """Return the height list for a shelf, sizing it on first touch.
+
+        What: creates zeroed columns sized to the live shelf span on demand.
+        Why: shelf widths change as windows resize — sizing lazily from the
+        live shelf keeps columns aligned with no resize handler.
+        """
+        width = max(shelf.right - shelf.left, 1)
+        count = max(int(math.ceil(width / config.PILE_COLUMN_WIDTH)), 1)
+        cols = self.heights.get(key)
+        if cols is None or len(cols) != count:
+            cols = [0.0] * count
+            self.heights[key] = cols
+        return cols
+
+    def _col(self, shelf: Shelf, x: float, count: int) -> int:
+        """Return the column index under x, clamped to the shelf.
+
+        What: maps a pixel x to a column, pinning edge overflow inside.
+        Why: clamping absorbs float drift at shelf edges so no flake ever
+        indexes past the list.
+        """
+        i = int((x - shelf.left) / config.PILE_COLUMN_WIDTH)
+        return min(max(i, 0), count - 1)
+
+    def settle(self, key: str, shelf: Shelf, x: float) -> None:
+        """Record one flake landing on a shelf at x.
+
+        What: grows that x's column by one flake, up to the cap.
+        Why: capping at PILE_MAX_HEIGHT stops snow growing into a wall that
+        would swallow window titles.
+        """
+        cols = self._columns(key, shelf)
+        i = self._col(shelf, x, len(cols))
+        cols[i] = min(cols[i] + PER_FLAKE_HEIGHT, config.PILE_MAX_HEIGHT)
+
+    def surface_y(self, shelf: Shelf, key: str, x: float) -> float:
+        """Return the y where a flake at x rests on this shelf right now.
+
+        What: shelf top minus the piled height of x's column.
+        Why: flakes stop at the snow surface, not the bare shelf — that one
+        subtraction per column is the whole "piling" illusion.
+        """
+        cols = self._columns(key, shelf)
+        return shelf.y - cols[self._col(shelf, x, len(cols))]
+
+    def column_heights(self, shelf: Shelf, key: str) -> list:
+        """Return a copy of the raw column heights for drawing.
+
+        What: hands the overlay the unsmoothed heights.
+        Why: a copy keeps painting from mutating simulation state while the
+        overlay smooths its own curve for display.
+        """
+        return list(self._columns(key, shelf))
+
+    def erode(self, shelf: Shelf, key: str, amount: float) -> list:
+        """Drop support by amount px: shave columns, report spray points.
+
+        What: lowers every 4th non-empty column and returns where snow broke
+        loose as (x, y) points.
+        Why: when the taskbar retracts, support falls away — shaving a few
+        columns per frame turns the pile into tumbling spray instead of
+        teleporting it down with the bar.
+        """
+        cols = self._columns(key, shelf)
+        points = []
+        for i in range(0, len(cols), 4):
+            if cols[i] > 0:
+                x = shelf.left + (i + 0.5) * config.PILE_COLUMN_WIDTH
+                points.append((x, shelf.y - cols[i]))
+                cols[i] = max(0.0, cols[i] - amount)
+        return points
+
+    def shift(self, key: str, shelf: Shelf, dx_px: float) -> None:
+        """Slide a pile horizontally with its slow-dragged window.
+
+        What: rotates columns by the dragged distance, filling the newly
+        exposed side with zeros.
+        Why: snow rides slow windows instead of floating where the window
+        used to be — only fast drags shake it loose.
+        """
+        cols = self._columns(key, shelf)
+        n = len(cols)
+        k = int(round(dx_px / config.PILE_COLUMN_WIDTH))
+        if k == 0:
+            return
+        if abs(k) >= n:
+            cols[:] = [0.0] * n
+        elif k > 0:
+            cols[:] = [0.0] * k + cols[:n - k]
+        else:
+            cols[:] = cols[-k:] + [0.0] * (-k)
+
+    def shake(self, key: str) -> None:
+        """Drop all snow off one shelf (it slid away).
+
+        What: forgets that shelf's columns entirely.
+        Why: a dragged window dumps its load — the flakes become falling
+        again in the engine, so the pile just forgets them.
+        """
+        self.heights.pop(key, None)
+
+    def shake_all(self) -> None:
+        """Drop all snow everywhere.
+
+        What: clears every shelf height.
+        Why: used when the machine wakes or shelves reset — a clean sweep
+        beats tracking which window moved while we slept.
+        """
+        self.heights.clear()
