@@ -9,9 +9,11 @@ FPS = 60
 FRAME_DT = 1.0 / FPS
 
 # Fall: how many flakes and how fast each one drifts down (pixels/second).
-FLAKE_COUNT = 250
-FALL_SPEED_MIN = 30.0
-FALL_SPEED_MAX = 90.0
+# 40-110 keeps the fall gentle but lands flakes in ~10s so drifts build
+# visibly within the first minute (KoiArt parity), not after five.
+FLAKE_COUNT = 300
+FALL_SPEED_MIN = 40.0
+FALL_SPEED_MAX = 110.0
 
 # Sway: sideways sine wobble so fall looks soft, not mechanical.
 SWAY_AMPLITUDE_MIN = 10.0
@@ -24,8 +26,9 @@ FLAKE_SIZE_MIN = 2.0
 FLAKE_SIZE_MAX = 5.0
 
 # Pile: cap height in pixels so snow never grows into a wall.
-# (Matches Snowhush's LEDGE_DEPTH = 14.0 for window ledges.)
-PILE_MAX_HEIGHT = 14.0
+# (Snowhush keeps 14.0; 20 lets drifts crest visibly with the taller
+# per-flake growth above while staying below window titles.)
+PILE_MAX_HEIGHT = 20.0
 # Pile columns, Snowhush-style: per-column heights instead of one flat bar
 # (theirs are 2px; ours are wider to stay cheap in Python).
 PILE_COLUMN_WIDTH = 8.0
@@ -45,3 +48,9 @@ SWEEP_FORCE = 180.0
 # Pause: skip rendering while a fullscreen app owns the screen or the
 # machine sleeps, so baraf never costs frames in games or video.
 FULLSCREEN_CHECK_EVERY_S = 1.0
+
+# Spawn: flakes re-enter this many pixels above a monitor's top edge.
+# Above-screen entry means a flake never starts exactly ON a shelf line —
+# maximized window tops sit at y=0, and flakes born there used to count
+# as an instant landing on frame one.
+SPAWN_ABOVE_TOP = 20.0

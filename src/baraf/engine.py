@@ -45,7 +45,6 @@ class Engine:
         if not self.monitors:
             self.monitors = [(self.vx, self.vy,
                               self.vx + self.vw, self.vy + self.vh)]
-        self._spawn_i = 0
         self.flakes = []
         for i in range(flake_count):
             m = self.monitors[i % len(self.monitors)]
@@ -61,7 +60,7 @@ class Engine:
         self._since_fullscreen_check = 0.0
         self._paused = False
         self.flake_count = flake_count
-        self._prev_bottom_surface = None
+        self._prev_bottom_surface = {}
 
     def _key(self, idx: int) -> str:
         """Return the pile key for a shelf: its role, or its window index.
@@ -107,44 +106,72 @@ class Engine:
                 or f.x > self.vx + self.vw + 200.0)
 
     def _respawn(self, f) -> None:
-        """Recycle one flake above the next monitor, round-robin.
+        """Recycle one flake above the monitor that needs it most.
 
-        What: deals the flake to monitors in rotation, giving it that
-        monitor's span and fresh pace.
-        Why: round-robin guarantees every screen is always fed from the top,
-        so no monitor can drain to blank no matter where flakes land.
+        What: counts airborne flakes per monitor, compares against each
+        monitor's width share, and deals the flake to the biggest deficit;
+        entering above the top edge by SPAWN_ABOVE_TOP.
+        Why: fixed rotation ignores air-time — flakes over a cluttered
+        primary land in seconds while flakes over a bare secondary fly
+        for ages, so rotation drained the primary's falling snow.
+        Feeding the deficit keeps falling density even per pixel on
+        every screen, and above-screen entry means a flake can never
+        start exactly on a shelf line — maximized window tops sit at
+        y=0, and a flake born there used to "land" on frame one.
         """
-        m = self.monitors[self._spawn_i % len(self.monitors)]
-        self._spawn_i += 1
+        if len(self.monitors) == 1:
+            m = self.monitors[0]
+        else:
+            counts = [0] * len(self.monitors)
+            for fl in self.flakes:
+                for i, mon in enumerate(self.monitors):
+                    if mon[0] <= fl.x < mon[2]:
+                        counts[i] += 1
+                        break
+            total = len(self.flakes) or 1
+            widths = [mon[2] - mon[0] for mon in self.monitors]
+            wsum = sum(widths) or 1
+            best_i, best_gap = 0, None
+            for i in range(len(self.monitors)):
+                gap = widths[i] / wsum - counts[i] / total
+                if best_gap is None or gap > best_gap:
+                    best_i, best_gap = i, gap
+            m = self.monitors[best_i]
         fresh = flake_mod.new_flake(m[0], m[2], m[1])
-        f.x, f.y, f.pace = fresh.x, fresh.y, fresh.pace
+        f.x = fresh.x
+        f.y = fresh.y - config.SPAWN_ABOVE_TOP
+        f.pace = fresh.pace
 
     def _track_bottom(self) -> None:
-        """Ride piled snow up with the taskbar; tumble it when support drops.
+        """Ride every floor's piled snow up; tumble it when support drops.
 
-        What: compares the base shelf's snow-top against last frame — a rise
-        rides free (same columns, higher shelf), a drop erodes columns into
-        falling spray.
-        Why: this is the auto-hide contract — bar-up pushes snow up, bar-down
-        crumbles it instead of teleporting the pile down with the bar.
+        What: compares each bottom shelf's snow-top against last frame — a
+        rise rides free (same columns, higher shelf), a drop erodes columns
+        into falling spray.
+        Why: this is the auto-hide contract for EVERY monitor's floor —
+        bar-up pushes snow up, bar-down crumbles it instead of
+        teleporting the pile down with the bar. Keys are tracked per
+        bottom ("bottom:0", "bottom:1", ...) so two monitors' floors
+        never confuse each other's history.
         """
-        idx = next((i for i, s in enumerate(self.shelves)
-                    if s.role == "bottom"), None)
-        if idx is None:
-            self._prev_bottom_surface = None
+        bottoms = [i for i, s in enumerate(self.shelves)
+                   if s.role.startswith("bottom")]
+        if not bottoms:
+            self._prev_bottom_surface = {}
             return
-        shelf = self.shelves[idx]
-        key = self._key(idx)
-        heights = self.pile.column_heights(shelf, key)
-        surface = shelf.y - (max(heights) if heights else 0.0)
-        prev = self._prev_bottom_surface
-        self._prev_bottom_surface = surface
-        if prev is None:
-            return
-        drop = surface - prev
-        if drop > 1.5:
-            for (px, py) in self.pile.erode(shelf, key, drop + 2.0):
-                self.flakes.append(flake_mod.at(px, py))
+        for idx in bottoms:
+            shelf = self.shelves[idx]
+            key = self._key(idx)
+            heights = self.pile.column_heights(shelf, key)
+            surface = shelf.y - (max(heights) if heights else 0.0)
+            prev = self._prev_bottom_surface.get(key)
+            self._prev_bottom_surface[key] = surface
+            if prev is None:
+                continue
+            drop = surface - prev
+            if drop > 1.5:
+                for (px, py) in self.pile.erode(shelf, key, drop + 2.0):
+                    self.flakes.append(flake_mod.at(px, py))
 
     def _tick(self) -> None:
         """Advance the whole world one frame.
@@ -177,7 +204,7 @@ class Engine:
         for idx in fast:
             if idx >= len(self.shelves):
                 continue
-            if self.shelves[idx].role == "bottom":
+            if self.shelves[idx].role.startswith("bottom"):
                 continue
             self.pile.shake(self._key(idx))
             shelf = self.shelves[idx]
@@ -188,7 +215,7 @@ class Engine:
         for idx in moved:
             if idx >= len(self.shelves):
                 continue
-            if self.shelves[idx].role == "bottom":
+            if self.shelves[idx].role.startswith("bottom"):
                 continue
             self.pile.shake(self._key(idx))
 

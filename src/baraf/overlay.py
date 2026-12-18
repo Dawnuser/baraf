@@ -97,7 +97,10 @@ class Overlay(QWidget):
             painter.setBrush(snow)
             painter.setPen(Qt.NoPen)
             for idx, shelf in enumerate(self._shelves):
-                heights = self._pile.column_heights(shelf, idx)
+                # Same key the engine settles under (role, else win:index)
+                # — a mismatch here means piles exist but never draw.
+                key = shelf.role if shelf.role else "win:%d" % idx
+                heights = self._pile.column_heights(shelf, key)
                 if not heights or max(heights) <= 0:
                     continue
                 cw = config.PILE_COLUMN_WIDTH

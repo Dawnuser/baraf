@@ -13,7 +13,9 @@ from . import config
 from .desktop import Shelf
 
 # Height added to one column by a single settled flake, in pixels.
-PER_FLAKE_HEIGHT = 0.5
+# 1.5 makes ~10 landings read as a visible drift; 0.5 built sub-pixel
+# piles nobody could see in a demo-length run.
+PER_FLAKE_HEIGHT = 1.5
 
 
 class Pile:
@@ -21,9 +23,10 @@ class Pile:
 
     What: maps a key (the shelf's role, or its window index) to a list of
     column heights, each capped at PILE_MAX_HEIGHT.
-    Why: the base shelf keeps role 'bottom' whether it is the taskbar or the
-    screen base — keying by role lets piled snow ride the taskbar up instead
-    of vanishing every time it slides.
+    Why: each monitor's floor keeps its own role ('bottom:0',
+    'bottom:1', ...) — keying by role lets piled snow ride that
+    monitor's taskbar or screen base without two floors wiping each
+    other's columns every frame.
     """
 
     def __init__(self) -> None:

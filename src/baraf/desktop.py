@@ -22,10 +22,11 @@ class Shelf:
     """One horizontal resting surface.
 
     What: left/right span in pixels, the y of the surface top, and a role
-    ('bottom' for the base shelf — taskbar or screen base — '' otherwise).
+    ('bottom:<monitor>' for floors — taskbar or screen base — '' otherwise).
     Why: a flat shelf is all pile.py needs to stack snow on — windows,
-    taskbar, and screen bottom all reduce to this one shape, and the role
-    lets the pile follow the base shelf even as the taskbar slides.
+    taskbar, and screen bottom all reduce to this one shape, and a
+    per-monitor floor role keeps every monitor's pile key unique as the
+    taskbar slides.
     """
 
     left: int
@@ -87,11 +88,16 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
     """Collect the top edge of every visible, non-minimized window.
 
     What: EnumWindows filter — visible, not iconic, sane size, not our own
-    overlay — returning one Shelf per top edge, shrunk by LEDGE_INSET.
+    overlay, not a desktop host — returning one Shelf per top edge,
+    shrunk by LEDGE_INSET.
     Why: snow settles on window tops, so each frame needs the live set;
-    excluding our overlay stops snow piling on itself, and the inset keeps
-    drifts off the very edge pixels the way a real ledge sheds them.
+    excluding our overlay stops snow piling on itself, the inset keeps
+    drifts off the very edge pixels the way a real ledge sheds them, and
+    desktop hosts (Progman/WorkerW) must be skipped or the wallpaper
+    itself would register as one giant full-screen shelf.
     """
+    # Window classes that ARE the desktop, not windows on it.
+    desktop_classes = {"Progman", "WorkerW", "SHELLDLL_DefView"}
     tops = []
 
     def callback(hwnd, _extra):
@@ -100,6 +106,11 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
         if win32gui.IsIconic(hwnd):
             return
         if win32gui.GetWindowText(hwnd) == exclude_title:
+            return
+        try:
+            if win32gui.GetClassName(hwnd) in desktop_classes:
+                return
+        except win32gui.error:
             return
         left, top, right, bottom = _to_logical(
             win32gui.GetWindowRect(hwnd))
@@ -191,29 +202,32 @@ def get_taskbar_shelf() -> Shelf | None:
 
 
 def get_shelves(exclude_title: str = "baraf") -> list:
-    """Return all v1 shelves: window tops, taskbar top, screen bottom.
+    """Return all v1 shelves: window tops, taskbar, one base per monitor.
 
-    What: merges window tops, the taskbar shelf, and a full-width shelf at
-    the screen bottom into one list.
-    Why: the engine asks one question per frame — "what can this flake land
-    on?" — and this single list is the whole answer.
+    What: merges window tops with a bottom shelf for EVERY monitor — the
+    visible taskbar where it covers that monitor, else that monitor's own
+    screen bottom — with role "bottom:<monitor index>".
+    Why: the engine asks one question per frame — "what can this flake
+    land on?" — and a second monitor with no shelf of its own would let
+    its snow fall forever without ever landing, so each monitor must own
+    a floor; the per-index role keeps every bottom's pile key unique so
+    two floors never wipe each other's columns.
     """
-    vx, vy, vw, vh = virtual_screen()
     shelves = get_window_tops(exclude_title=exclude_title)
     geo = taskbar_geometry()
+    tb = None  # (left, top, right) of the visible taskbar, if any.
     if geo is not None and geo["edge"] == "bottom" and geo["visible"]:
         left, top, right, _bottom = geo["rect"]
-        shelves.append(Shelf(left=left, right=right, y=top, role="bottom"))
-    elif geo is None:
-        taskbar = get_taskbar_shelf()
-        if taskbar is not None:
-            shelves.append(taskbar)
+        tb = (left, top, right)
+    for i, (l, t, r, b) in enumerate(monitor_rects()):
+        if tb is not None and tb[0] <= l and tb[2] >= r:
+            # Taskbar covers this monitor's full width: it is the floor.
+            shelves.append(Shelf(left=l, right=r, y=tb[1],
+                                 role="bottom:%d" % i))
         else:
-            shelves.append(Shelf(left=vx, right=vx + vw, y=vy + vh,
-                                 role="bottom"))
-    else:
-        shelves.append(Shelf(left=vx, right=vx + vw, y=vy + vh,
-                             role="bottom"))
+            # No taskbar here (or it is hidden): the screen bottom is.
+            shelves.append(Shelf(left=l, right=r, y=b,
+                                 role="bottom:%d" % i))
     return shelves
 
 
