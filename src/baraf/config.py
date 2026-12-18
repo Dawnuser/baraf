@@ -11,7 +11,7 @@ FRAME_DT = 1.0 / FPS
 # Fall: how many flakes and how fast each one drifts down (pixels/second).
 # 40-110 keeps the fall gentle but lands flakes in ~10s so drifts build
 # visibly within the first minute (KoiArt parity), not after five.
-FLAKE_COUNT = 300
+FLAKE_COUNT = 400
 FALL_SPEED_MIN = 40.0
 FALL_SPEED_MAX = 110.0
 

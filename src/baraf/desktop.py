@@ -88,8 +88,8 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
     """Collect the top edge of every visible, non-minimized window.
 
     What: EnumWindows filter — visible, not iconic, sane size, not our own
-    overlay, not a desktop host — returning one Shelf per top edge,
-    shrunk by LEDGE_INSET.
+    overlay, not a desktop host, not a maximized screen-edge window —
+    returning one Shelf per top edge, shrunk by LEDGE_INSET.
     Why: snow settles on window tops, so each frame needs the live set;
     excluding our overlay stops snow piling on itself, the inset keeps
     drifts off the very edge pixels the way a real ledge sheds them, and
@@ -99,6 +99,7 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
     # Window classes that ARE the desktop, not windows on it.
     desktop_classes = {"Progman", "WorkerW", "SHELLDLL_DefView"}
     tops = []
+    monitors = monitor_rects()
 
     def callback(hwnd, _extra):
         if not win32gui.IsWindowVisible(hwnd):
@@ -114,6 +115,13 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
             return
         left, top, right, bottom = _to_logical(
             win32gui.GetWindowRect(hwnd))
+        # A maximized window's top edge IS the screen edge — not a ledge.
+        # Snow landing there would pile off-screen, invisibly, so such
+        # windows are skipped and their snow falls to the next surface
+        # below (the taskbar or the screen floor), like the references.
+        for (_l, mtop, _r, _b) in monitors:
+            if abs(top - mtop) <= 10:
+                return
         if right - left < 50 or bottom - top < 50:
             return
         inset = int(config.LEDGE_INSET)
