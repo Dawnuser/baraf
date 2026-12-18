@@ -25,8 +25,8 @@ Learning project with opencode. Open-source MIT from day one for GitHub portfoli
 ## v1 scope (only this, nothing more)
 1. Fall — flakes with own pace + sway
 2. Settle — pile on window tops (EnumWindows), taskbar, bottom screen
-3. Drag-slide-off — fast window move shakes snow loose
-4. Cursor sweep — push through drift parts/sprays it
+3. Drag-slide-off — any window drag slides its pile off; fast drags add spray (no carry)
+4. Cursor sweep — fast no-click moves scatter snow; clicks pass through
 
 Out of v1: snowmen, site, installer, settings UI, other modes (rain/leaves/petals), multiplayer.
 

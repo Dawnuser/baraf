@@ -108,26 +108,6 @@ class Pile:
                 cols[i] = max(0.0, cols[i] - amount)
         return points
 
-    def shift(self, key: str, shelf: Shelf, dx_px: float) -> None:
-        """Slide a pile horizontally with its slow-dragged window.
-
-        What: rotates columns by the dragged distance, filling the newly
-        exposed side with zeros.
-        Why: snow rides slow windows instead of floating where the window
-        used to be — only fast drags shake it loose.
-        """
-        cols = self._columns(key, shelf)
-        n = len(cols)
-        k = int(round(dx_px / config.PILE_COLUMN_WIDTH))
-        if k == 0:
-            return
-        if abs(k) >= n:
-            cols[:] = [0.0] * n
-        elif k > 0:
-            cols[:] = [0.0] * k + cols[:n - k]
-        else:
-            cols[:] = cols[-k:] + [0.0] * (-k)
-
     def shake(self, key: str) -> None:
         """Drop all snow off one shelf (it slid away).
 

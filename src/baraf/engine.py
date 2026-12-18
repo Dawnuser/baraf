@@ -173,7 +173,7 @@ class Engine:
             return
 
         self.shelves = desktop.get_shelves()
-        fast, slow = self.tracker.update(self.shelves, dt)
+        fast, moved = self.tracker.update(self.shelves, dt)
         for idx in fast:
             if idx >= len(self.shelves):
                 continue
@@ -185,12 +185,12 @@ class Engine:
                 loose = flake_mod.new_flake(shelf.left, shelf.right, shelf.y)
                 loose.y = shelf.y - 2.0
                 self.flakes.append(loose)
-        for idx, dx in slow.items():
+        for idx in moved:
             if idx >= len(self.shelves):
                 continue
             if self.shelves[idx].role == "bottom":
                 continue
-            self.pile.shift(self._key(idx), self.shelves[idx], dx)
+            self.pile.shake(self._key(idx))
 
         self._track_bottom()
         self.cursor.update(dt)

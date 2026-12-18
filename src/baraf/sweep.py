@@ -73,6 +73,6 @@ def push(flake: Flake, cursor: Cursor, dt: float) -> None:
     dist = dist_sq ** 0.5
     closeness = 1.0 - dist / radius
     flake.x += (dx / dist * config.SWEEP_FORCE * closeness
-                + cursor.vx * 0.05 * closeness) * dt
+                + cursor.vx * 0.20 * closeness) * dt
     flake.y += (dy / dist * config.SWEEP_FORCE * closeness
-                + cursor.vy * 0.05 * closeness) * dt
+                + cursor.vy * 0.20 * closeness) * dt

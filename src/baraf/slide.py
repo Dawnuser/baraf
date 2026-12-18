@@ -1,9 +1,10 @@
-"""Drag-slide-off: fast window moves dump their snow.
+"""Drag-slide-off: a moved window dumps its snow.
 
-What: remembers last frame's shelves and reports which ones moved fast.
-Why: a dragged window shakes its load loose in real life — velocity over
-SLIDE_VELOCITY_THRESHOLD is the v1 tripwire, matched by shelf index to stay
-obvious.
+What: remembers last frame's shelves and reports which ones moved, and
+which moved fast.
+Why: KoiArt's own pitch is "when you drag one, it slides right off" — ANY
+window drag sheds the pile, not just fast ones; speed only decides whether
+the shed comes with spray.
 """
 
 from . import config
@@ -28,27 +29,30 @@ class SlideTracker:
         self.prev: list = []
 
     def update(self, shelves: list, dt: float) -> tuple:
-        """Split shelves into fast-shaken and slow-followed.
+        """Split shelves into fast-sprayed and plainly-moved.
 
         What: compares each shelf to the same-index previous one; jumps past
-        the velocity limit come back as fast indices, slower horizontal moves
-        as {index: dx pixels}.
-        Why: fast drags shake snow loose while slow drags carry it along
-        (both KoiArt and Fulgy behave this way) — one comparison serves both.
+        the velocity limit come back as fast indices, any other position
+        change as plain moved indices.
+        Why: any drag slides the pile off the window (user-corrected from
+        the slow-carry model — dragging never carries); only a fast fling
+        adds the spray flakes on top of the shed.
         """
-        fast, slow = [], {}
+        fast, moved = [], []
         if dt <= 0:
             self.prev = list(shelves)
-            return fast, slow
+            return fast, moved
         for idx, shelf in enumerate(shelves):
             if idx >= len(self.prev):
                 break
             old = self.prev[idx]
             dx = shelf.left - old.left
             jump = abs(dx) + abs(shelf.y - old.y)
+            if jump == 0:
+                continue
             if jump / dt > config.SLIDE_VELOCITY_THRESHOLD:
                 fast.append(idx)
-            elif dx != 0:
-                slow[idx] = dx
+            else:
+                moved.append(idx)
         self.prev = list(shelves)
-        return fast, slow
+        return fast, moved
