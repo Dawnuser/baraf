@@ -31,12 +31,13 @@ class SlideTracker:
     def update(self, shelves: list, dt: float) -> tuple:
         """Split shelves into fast-sprayed and plainly-moved.
 
-        What: compares each shelf to the same-index previous one; jumps past
-        the velocity limit come back as fast indices, any other position
-        change as plain moved indices.
-        Why: any drag slides the pile off the window (user-corrected from
-        the slow-carry model — dragging never carries); only a fast fling
-        adds the spray flakes on top of the shed.
+        What: compares each shelf to the same-index previous one; jumps
+        past the velocity limit come back as fast indices, any other
+        position change as (index, dx) pairs.
+        Why: any drag slides the pile off the window — the engine rides
+        the columns by dx while they shed, and only a fast fling adds the
+        spray on top; dx per shelf is the exact distance its drift must
+        travel to stay glued to its window.
         """
         fast, moved = [], []
         if dt <= 0:
@@ -53,6 +54,6 @@ class SlideTracker:
             if jump / dt > config.SLIDE_VELOCITY_THRESHOLD:
                 fast.append(idx)
             else:
-                moved.append(idx)
+                moved.append((idx, dx))
         self.prev = list(shelves)
         return fast, moved

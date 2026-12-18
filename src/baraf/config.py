@@ -35,11 +35,19 @@ PILE_COLUMN_WIDTH = 8.0
 # Ledge inset: shrink window-top spans so snow stops short of edge pixels.
 # (Matches Snowhush, whose LEDGE_INSET is 0.0 — applied but zero.)
 LEDGE_INSET = 0.0
-# Pile overhang: how far drifts bulge past the shelf ends before drooping.
-PILE_OVERHANG_PX = 6.0
+# Pile overhang: how far drifts may bulge past the shelf ends. The user
+# wants a drift to END exactly at the window's edge — zero, not a droop
+# past the end.
+PILE_OVERHANG_PX = 0.0
 
 # Slide: window drag speed (pixels/second) above which piled snow shakes loose.
 SLIDE_VELOCITY_THRESHOLD = 600.0
+# Shed: seconds over which a dragged window's drift melts into tumbling
+# flakes. Slow drags shed gently (~0.9s), a hard fling sheds fast (~0.35s)
+# — the reference apps stream snow off a moving window, never blink it
+# away in one frame.
+SHED_TIME_SLOW = 0.9
+SHED_TIME_FAST = 0.35
 
 # Sweep: cursor push radius (pixels) and strength (pixels/second^2).
 SWEEP_RADIUS = 70.0

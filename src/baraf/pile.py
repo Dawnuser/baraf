@@ -111,6 +111,47 @@ class Pile:
                 cols[i] = max(0.0, cols[i] - amount)
         return points
 
+    def shed(self, shelf: Shelf, key: str, amount: float) -> list:
+        """Shave every snowed column a bit; report break-loose points.
+
+        What: lowers each non-empty column by amount and returns (x, y)
+        points at the column tops that just lost snow.
+        Why: a dragged window's drift must thin everywhere at once for
+        the slide-off to read as one melting crest; erode() only
+        touches every 4th column, which would leave peaks stranded
+        forever on a shedding shelf.
+        """
+        cols = self._columns(key, shelf)
+        points = []
+        for i, h in enumerate(cols):
+            if h > 0:
+                x = shelf.left + (i + 0.5) * config.PILE_COLUMN_WIDTH
+                points.append((x, shelf.y - h))
+                cols[i] = max(0.0, h - amount)
+        return points
+
+    def shift(self, key: str, shelf: Shelf, dx_px: float) -> None:
+        """Slide a pile horizontally with its dragged window.
+
+        What: rotates columns by the dragged distance, filling the newly
+        exposed side with zeros.
+        Why: while a drift sheds, it rides the moving window — snow that
+        has not left yet should stay on the ledge it landed on, streaming
+        off the trailing edge instead of floating where the window used
+        to be.
+        """
+        cols = self._columns(key, shelf)
+        n = len(cols)
+        k = int(round(dx_px / config.PILE_COLUMN_WIDTH))
+        if k == 0:
+            return
+        if abs(k) >= n:
+            cols[:] = [0.0] * n
+        elif k > 0:
+            cols[:] = [0.0] * k + cols[:n - k]
+        else:
+            cols[:] = cols[-k:] + [0.0] * (-k)
+
     def shake(self, key: str) -> None:
         """Drop all snow off one shelf (it slid away).
 

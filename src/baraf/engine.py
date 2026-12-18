@@ -56,10 +56,16 @@ class Engine:
         self.cursor = Cursor()
         self.shelves: list = []
         self.time_s = 0.0
+        self.sim_time = 0.0  # Scaled clock driving sway, honors speed_mult.
         self._last_tick = time.perf_counter()
         self._since_fullscreen_check = 0.0
         self._paused = False
+        self._manual_pause = False
+        self.speed_mult = 1.0
         self.flake_count = flake_count
+        # Per-key shed rates (px/second): a drift melting off a dragged
+        # window erodes by this much every tick until it is gone.
+        self._shedding: dict = {}
         self._prev_bottom_surface = {}
 
     def _key(self, idx: int) -> str:
@@ -173,6 +179,101 @@ class Engine:
                 for (px, py) in self.pile.erode(shelf, key, drop + 2.0):
                     self.flakes.append(flake_mod.at(px, py))
 
+    def _begin_shed(self, key: str, shelf, shed_time: float) -> None:
+        """Start (or accelerate) a drift melting off a moving window.
+
+        What: reads the drift's current peak and stores peak/shed_time
+        as its erosion rate; an existing faster rate is never slowed
+        down.
+        Why: a fixed entry rate sheds the whole drift in exactly
+        shed_time — snow streams off a dragged window over a natural
+        interval instead of blinking away in a single frame, and a fast
+        fling mid-drag only ever speeds the stream up.
+        """
+        heights = self.pile.column_heights(shelf, key)
+        peak = max(heights) if heights else 0.0
+        if peak <= 0.0:
+            return
+        rate = peak / shed_time
+        if self._shedding.get(key, 0.0) < rate:
+            self._shedding[key] = rate
+
+    def _shed_step(self, dt: float) -> None:
+        """Erode every shedding drift into tumbling flakes, one tick.
+
+        What: shaves each shedding shelf's columns by rate*dt and sprays
+        a bounded handful of loose flakes from where the snow broke.
+        Why: eroding gradually is the whole smooth-slide-off illusion —
+        the drift thins over a fraction of a second while a few flakes
+        tumble off per tick, exactly like the reference videos; emitting
+        one flake per shaved pixel would flood the screen, so emission
+        is capped to a visible stream.
+        """
+        for key in list(self._shedding):
+            idx = next((i for i, s in enumerate(self.shelves)
+                        if self._key(i) == key), None)
+            if idx is None:
+                # The window closed or hid mid-shed — drop what is left.
+                self.pile.shake(key)
+                del self._shedding[key]
+                continue
+            shelf = self.shelves[idx]
+            heights = self.pile.column_heights(shelf, key)
+            peak = max(heights) if heights else 0.0
+            if peak <= 0.5:
+                self.pile.shake(key)
+                del self._shedding[key]
+                continue
+            points = self.pile.shed(shelf, key, self._shedding[key] * dt)
+            random.shuffle(points)
+            for (px, _py) in points[:6]:
+                # Born BELOW the shelf line: loose snow tumbles off the
+                # ledge, it must not fall a few pixels and re-settle on
+                # the same drift it came from (that loop grows piles).
+                self.flakes.append(flake_mod.at(px, shelf.y + 2.0))
+
+    def set_intensity(self, count: int) -> None:
+        """Live-tune how many flakes make up the storm (control panel).
+
+        What: sets the target flake count and trims any excess at once.
+        Why: the deficit respawn fills a raised target within seconds
+        and the per-tick cap keeps the list tight, so the slider feels
+        instant in both directions.
+        """
+        self.flake_count = max(20, int(count))
+        if len(self.flakes) > self.flake_count:
+            self.flakes = self.flakes[: self.flake_count]
+
+    def set_speed(self, mult: float) -> None:
+        """Live-tune the storm's pace; 1.0 is the tuned default.
+
+        What: scales the time flakes experience each tick (fall + sway).
+        Why: one multiplier moves every flake's world speed without
+        re-deriving per-flake paces, and the scaled sim clock keeps the
+        sway phase continuous when the slider moves.
+        """
+        self.speed_mult = max(0.25, min(3.0, float(mult)))
+
+    def set_paused(self, flag: bool) -> None:
+        """Manual pause from the tray/panel, on top of fullscreen pause.
+
+        What: flags the tick to freeze the whole storm.
+        Why: users expect an off switch that survives the periodic
+        fullscreen re-check — the two flags add up, neither overwrites
+        the other.
+        """
+        self._manual_pause = flag
+
+    def clear_snow(self) -> None:
+        """Wipe every settled drift (panel/tray 'Clear snow').
+
+        What: forgets all column heights and cancels any shedding.
+        Why: one click resets the accumulation without touching the
+        falling storm, matching the reference menu's Clear.
+        """
+        self.pile.shake_all()
+        self._shedding.clear()
+
     def _tick(self) -> None:
         """Advance the whole world one frame.
 
@@ -196,7 +297,7 @@ class Engine:
             monitors = desktop.monitor_rects()
             if monitors:
                 self.monitors = monitors
-        if self._paused:
+        if self._paused or self._manual_pause:
             return
 
         self.shelves = desktop.get_shelves()
@@ -204,26 +305,35 @@ class Engine:
         for idx in fast:
             if idx >= len(self.shelves):
                 continue
-            if self.shelves[idx].role.startswith("bottom"):
-                continue
-            self.pile.shake(self._key(idx))
             shelf = self.shelves[idx]
+            if shelf.role.startswith("bottom"):
+                continue
+            self._begin_shed(self._key(idx), shelf, config.SHED_TIME_FAST)
             for _ in range(5):
                 loose = flake_mod.new_flake(shelf.left, shelf.right, shelf.y)
-                loose.y = shelf.y - 2.0
+                # Born below the shelf line so spray tumbles off instead
+                # of re-settling on the drift it just left.
+                loose.y = shelf.y + 2.0
                 self.flakes.append(loose)
-        for idx in moved:
+        for idx, dx in moved:
             if idx >= len(self.shelves):
                 continue
-            if self.shelves[idx].role.startswith("bottom"):
+            shelf = self.shelves[idx]
+            if shelf.role.startswith("bottom"):
                 continue
-            self.pile.shake(self._key(idx))
+            key = self._key(idx)
+            # The drift rides its window while it sheds — columns travel
+            # the exact drag distance, then melt at the shed rate.
+            self.pile.shift(key, shelf, dx)
+            self._begin_shed(key, shelf, config.SHED_TIME_SLOW)
+        self._shed_step(dt)
 
         self._track_bottom()
         self.cursor.update(dt)
+        self.sim_time += dt * self.speed_mult
         for f in self.flakes:
             prev_y = f.y
-            flake_mod.update(f, dt, self.time_s)
+            flake_mod.update(f, dt * self.speed_mult, self.sim_time)
             push(f, self.cursor, dt)
             if self._outside(f):
                 self._respawn(f)

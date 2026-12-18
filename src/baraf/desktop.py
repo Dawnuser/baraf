@@ -100,6 +100,9 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
     desktop_classes = {"Progman", "WorkerW", "SHELLDLL_DefView"}
     tops = []
     monitors = monitor_rects()
+    # Rects of windows already accepted (EnumWindows walks top-down in
+    # z-order, so these are the windows ABOVE the one being examined).
+    exposed = []
 
     def callback(hwnd, _extra):
         if not win32gui.IsWindowVisible(hwnd):
@@ -119,10 +122,26 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
         # Snow landing there would pile off-screen, invisibly, so such
         # windows are skipped and their snow falls to the next surface
         # below (the taskbar or the screen floor), like the references.
+        edge_top = False
         for (_l, mtop, _r, _b) in monitors:
             if abs(top - mtop) <= 10:
-                return
+                edge_top = True
         if right - left < 50 or bottom - top < 50:
+            return
+        # Occlusion: if a window above covers this one's top strip, its
+        # ledge is invisible — snow would pile in mid-air over the front
+        # window. Only genuinely exposed tops become shelves.
+        strip_bot = min(top + 24, bottom)
+        strip_area = max(1, (right - left) * (strip_bot - top))
+        covered = 0
+        for (el, et, er, eb) in exposed:
+            ox = max(0, min(right, er) - max(left, el))
+            oy = max(0, min(strip_bot, eb) - max(top, et))
+            covered += ox * oy
+        if covered >= 0.85 * strip_area:
+            return
+        exposed.append((left, top, right, bottom))
+        if edge_top:
             return
         inset = int(config.LEDGE_INSET)
         if right - left < 2 * inset + 8:
@@ -227,8 +246,18 @@ def get_shelves(exclude_title: str = "baraf") -> list:
     if geo is not None and geo["edge"] == "bottom" and geo["visible"]:
         left, top, right, _bottom = geo["rect"]
         tb = (left, top, right)
+    if tb is None:
+        # The app-bar query fails on some setups (verified on the user's
+        # box) — fall back to the taskbar's own window, which is always
+        # measurable, instead of dropping the snow to the screen edge.
+        tray = get_taskbar_shelf()
+        if tray is not None:
+            tb = (tray.left, tray.y, tray.right)
     for i, (l, t, r, b) in enumerate(monitor_rects()):
-        if tb is not None and tb[0] <= l and tb[2] >= r:
+        # A tray hugging the very bottom edge is auto-hidden — no
+        # visible top to snow on, so that monitor keeps the screen floor.
+        if (tb is not None and tb[0] <= l and tb[2] >= r
+                and (b - tb[1]) >= 12):
             # Taskbar covers this monitor's full width: it is the floor.
             shelves.append(Shelf(left=l, right=r, y=tb[1],
                                  role="bottom:%d" % i))

@@ -9,6 +9,7 @@ import argparse
 
 from . import config
 from .engine import Engine
+from .ui import ControlPanel, Tray
 
 
 def parse_args() -> argparse.Namespace:
@@ -25,15 +26,22 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
-    """Build the engine and run it until the user quits.
+    """Build the engine plus its control surface, then run.
 
-    What: constructs Engine with the requested flake count and enters the
-    Qt loop, returning its exit code.
-    Why: main stays three lines so the program's shape is unmistakable:
-    parse, build, run.
+    What: constructs Engine with the requested flake count, builds the
+    floating ControlPanel and the tray snowflake, shows both, and enters
+    the Qt loop.
+    Why: the panel and tray must exist before run() hands control to Qt
+    — after that, the only way in is input. With them, the storm always
+    has a visible off switch, which v1 lacked entirely.
     """
     args = parse_args()
-    return Engine(flake_count=args.flakes).run()
+    engine = Engine(flake_count=args.flakes)
+    panel = ControlPanel(engine)
+    tray = Tray(engine, panel)
+    panel.show()
+    tray.show()
+    return engine.run()
 
 
 if __name__ == "__main__":
