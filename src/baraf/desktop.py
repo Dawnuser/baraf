@@ -21,18 +21,22 @@ from . import config
 class Shelf:
     """One horizontal resting surface.
 
-    What: left/right span in pixels, the y of the surface top, and a role
-    ('bottom:<monitor>' for floors — taskbar or screen base — '' otherwise).
+    What: left/right span in pixels, the y of the surface top, a role
+    ('bottom:<monitor>' for floors — taskbar or screen base — ''
+    otherwise), and ident — the Win32 window handle as a stable string.
     Why: a flat shelf is all pile.py needs to stack snow on — windows,
-    taskbar, and screen bottom all reduce to this one shape, and a
-    per-monitor floor role keeps every monitor's pile key unique as the
-    taskbar slides.
+    taskbar, and screen bottom all reduce to this one shape. The ident
+    matters because EnumWindows walks in Z-ORDER: clicking a window
+    reorders the list, and any key derived from list POSITION would
+    make that window's drift teleport or vanish on a plain click —
+    the handle is stable no matter where the window sits in the stack.
     """
 
     left: int
     right: int
     y: int
     role: str = ""
+    ident: str = ""
 
 
 def system_scale() -> float:
@@ -146,7 +150,8 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
         inset = int(config.LEDGE_INSET)
         if right - left < 2 * inset + 8:
             return
-        tops.append(Shelf(left=left + inset, right=right - inset, y=top))
+        tops.append(Shelf(left=left + inset, right=right - inset,
+                          y=top, ident=str(hwnd)))
 
     win32gui.EnumWindows(callback, None)
     return tops

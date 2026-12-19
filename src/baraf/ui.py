@@ -15,7 +15,7 @@ import math
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QMenu,
-                               QPushButton, QSlider, QSystemTrayIcon,
+                               QPushButton, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
 
 from . import config
@@ -99,7 +99,7 @@ class ControlPanel(QWidget):
             % (CARD_BG, TEXT_DIM, ACCENT, ACCENT))
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 12, 16, 14)
+        root.setContentsMargins(16, 12, 20, 14)
         root.setSpacing(10)
 
         title = QLabel("baraf — winter overlay")
@@ -107,27 +107,20 @@ class ControlPanel(QWidget):
                             % TEXT_MAIN)
         root.addWidget(title)
 
-        intensity_label = QLabel("Intensity")
-        root.addWidget(intensity_label)
-        self.intensity = QSlider(Qt.Horizontal)
-        self.intensity.setRange(100, 800)
-        self.intensity.setValue(self._engine.flake_count)
-        self.intensity.valueChanged.connect(
-            self._engine.set_intensity)
-        root.addWidget(self.intensity)
-
-        speed_label = QLabel("Speed")
-        root.addWidget(speed_label)
-        self.speed = QSlider(Qt.Horizontal)
-        self.speed.setRange(50, 200)  # shown as % of the tuned default
-        self.speed.setValue(100)
-        self.speed.valueChanged.connect(
-            lambda v: self._engine.set_speed(v / 100.0))
-        root.addWidget(self.speed)
-
-        modes = QLabel("Snow   ·   Leaves · Starfall · Rain — coming soon")
-        modes.setStyleSheet(TEXT_DIM)
-        root.addWidget(modes)
+        # The three reference versions, Fulgy-style preset buttons —
+        # a fixed weather per click instead of raw density/speed dials.
+        mode_row = QHBoxLayout()
+        self.mode_buttons = {}
+        for name, label in (("light", "Light"), ("heavy", "Heavy"),
+                            ("blizzard", "Blizzard")):
+            btn = QPushButton(label)
+            btn.setCheckable(True)
+            btn.clicked.connect(
+                lambda _checked, n=name: self.select_mode(n))
+            mode_row.addWidget(btn)
+            self.mode_buttons[name] = btn
+        root.addLayout(mode_row)
+        self.select_mode(self._engine.mode)
 
         hint = QLabel("Alt+drag on snow to roll a ball — stack 3 for a "
                       "snowman")
@@ -150,6 +143,22 @@ class ControlPanel(QWidget):
         screen = QApplication.primaryScreen().availableGeometry()
         self.adjustSize()
         self.move(screen.right() - self.width() - 16, screen.top() + 16)
+
+    def select_mode(self, name: str) -> None:
+        """Apply a weather version and refresh the button states.
+
+        What: pushes the mode into the engine and marks exactly one
+        button checked.
+        Why: presets are one-of-three — the checked state is the only
+        visible answer to "which storm am I in", and it must never
+        disagree with the engine.
+        """
+        self._engine.set_mode(name)
+        for n, btn in self.mode_buttons.items():
+            btn.setChecked(n == name)
+            btn.setStyleSheet(
+                "QPushButton:checked { background: %s; color: #10141a; }"
+                % ACCENT if n == name else "")
 
     def toggle_pause(self) -> None:
         """Flip the manual pause and relabel the button.

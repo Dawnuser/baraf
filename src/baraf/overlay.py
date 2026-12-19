@@ -10,7 +10,8 @@ and see-through, Windows makes it click-through, paintEvent draws the snow.
 import win32con
 import win32gui
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainter, QPolygonF
+from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen,
+                           QPolygonF)
 from PySide6.QtWidgets import QWidget
 
 from . import config, desktop
@@ -70,32 +71,38 @@ class Overlay(QWidget):
         self._pile = None
         self._shelves = []
         self._balls = None
+        self._wind = 0.0
         # Display-side smoothed drift heights, per shelf key: painting
         # eases toward the engine's true heights instead of snapping.
         self._disp: dict = {}
 
-    def set_state(self, flakes: list, pile, shelves: list, balls) -> None:
+    def set_state(self, flakes: list, pile, shelves: list, balls,
+                  wind: float = 0.0) -> None:
         """Point the overlay at the engine's live state.
 
         What: stores references (not copies) to flakes, pile, shelves,
-        and the balls model.
+        the balls model, and the current wind strength.
         Why: references mean zero per-frame copying — paintEvent always
-        sees this tick's positions for free, and balls ride along in
-        the same single call so drawing stays in lockstep with state.
+        sees this tick's positions for free, balls and wind ride along
+        in the same single call so drawing stays in lockstep with
+        state.
         """
         self._flakes = flakes
         self._pile = pile
         self._shelves = shelves
         self._balls = balls
+        self._wind = wind
 
     def paintEvent(self, _event) -> None:
         """Draw piles then flakes.
 
-        What: smoothed white drifts with edge overhang, soft dots for flakes.
+        What: smoothed white drifts with edge overhang, soft dots for
+        flakes (or wind-streaks in blizzard), and the snow objects.
         Why: piles first so falling flakes draw over settled snow — depth
-        order is what sells the illusion that snow lands *onto* the pile.
-        Overhang matches the references: real drifts bulge past the ledge
-        and droop instead of ending in a vertical cut.
+        order is what sells the illusion that snow lands *onto* the
+        pile. Antialiasing stays on for the big curved shapes (drifts,
+        balls, snowmen) and off for 3-pixel flake dots, where it only
+        costs time and reads no differently.
         """
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -104,13 +111,15 @@ class Overlay(QWidget):
             painter.setBrush(snow)
             painter.setPen(Qt.NoPen)
             for idx, shelf in enumerate(self._shelves):
-                # Same key the engine settles under (role, else win:index)
-                # — a mismatch here means piles exist but never draw.
-                key = shelf.role if shelf.role else "win:%d" % idx
+                # Same key the engine settles under (role, else the
+                # stable window handle) — a mismatch here means piles
+                # exist but never draw.
+                key = shelf.role or shelf.ident or "win:%d" % idx
                 heights = self._pile.column_heights(shelf, key)
                 # Ease the painted crest toward the true height each
-                # frame instead of snapping by a whole flake — growth
-                # and clearing both read as smooth snow, never pops.
+                # frame — growth swells slowly (organic rise, ~2s) while
+                # shrinking follows quickly so sheds and clears feel
+                # responsive. No landing ever pops.
                 disp = self._disp.get(key)
                 if disp is None or len(disp) != len(heights):
                     disp = list(heights)
@@ -119,33 +128,86 @@ class Overlay(QWidget):
                     for i, h in enumerate(heights):
                         gap = h - disp[i]
                         if abs(gap) > 0.02:
-                            disp[i] += gap * 0.35
+                            disp[i] += gap * (0.15 if gap > 0 else 0.35)
                         else:
                             disp[i] = h
                 if not disp or max(disp) <= 0.05:
                     continue
                 cw = config.PILE_COLUMN_WIDTH
                 n = len(disp)
-                smooth = [(disp[max(i - 1, 0)] + h
-                           + disp[min(i + 1, n - 1)]) / 3.0
-                          for i, h in enumerate(disp)]
-                poly = QPolygonF()
+                # Seven-column weighted smoothing, then decimation to a
+                # control point every ~32px — a rolling mound silhouette
+                # with no column-scale scallops left to draw.
+                smooth = []
+                weights = [1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0]
+                for i in range(n):
+                    lo = max(0, i - 3)
+                    near = disp[lo:i + 4]
+                    off = max(0, 3 - i)
+                    w = weights[off:off + len(near)]
+                    num = sum(v * k for v, k in zip(near, w))
+                    smooth.append(num / max(sum(w), 1.0))
+                step = max(1, int(48 // cw))
+                crest = smooth[::step]
+                if crest and (n - 1) % step:
+                    crest.append(smooth[-1])
                 over = config.PILE_OVERHANG_PX
-                poly.append(QPointF(shelf.left - over,
-                                    shelf.y - smooth[0] * 0.5))
-                for i, h in enumerate(smooth):
-                    poly.append(QPointF(shelf.left + i * cw, shelf.y - h))
-                poly.append(QPointF(shelf.right + over,
-                                    shelf.y - smooth[-1] * 0.5))
-                poly.append(QPointF(shelf.right, shelf.y))
-                poly.append(QPointF(shelf.left, shelf.y))
-                painter.drawPolygon(poly)
+                # Spline the crest: straight chords between control
+                # points zigzag at small amplitudes and read as
+                # scallops; a quadratic curve through the same points
+                # reads as one soft rolling drift, KoiArt-style.
+                pts = [QPointF(shelf.left - over,
+                               shelf.y - smooth[0] * 0.5)]
+                for i, h in enumerate(crest):
+                    pts.append(QPointF(shelf.left + i * step * cw,
+                                       shelf.y - h))
+                pts.append(QPointF(shelf.right + over,
+                                   shelf.y - smooth[-1] * 0.5))
+                path = QPainterPath()
+                path.moveTo(pts[0])
+                for i in range(1, len(pts) - 1):
+                    mid = QPointF((pts[i].x() + pts[i + 1].x()) / 2.0,
+                                  (pts[i].y() + pts[i + 1].y()) / 2.0)
+                    path.quadTo(pts[i], mid)
+                path.quadTo(pts[-1], pts[-1])
+                path.lineTo(shelf.right, shelf.y)
+                path.lineTo(shelf.left, shelf.y)
+                path.closeSubpath()
+                painter.drawPath(path)
         dot = QColor(255, 255, 255, 200)
-        painter.setBrush(dot)
-        for flake in self._flakes:
-            r = flake.size / 2.0
-            painter.drawEllipse(int(flake.x - r), int(flake.y - r),
-                                int(flake.size), int(flake.size))
+        if self._wind:
+            # Blizzard: flakes render as wind-streaks — short lines
+            # trailing against the gust, the storm look in the promos.
+            painter.setRenderHint(QPainter.Antialiasing)
+            pen = QPen(dot)
+            pen.setWidthF(2.2)
+            pen.setCapStyle(Qt.RoundCap)
+            painter.setPen(pen)
+            tail = self._wind * 0.05
+            for flake in self._flakes:
+                painter.drawLine(int(flake.x - tail), int(flake.y),
+                                 int(flake.x), int(flake.y))
+        else:
+            # Two-tone dots: small flakes paint dim (distance), large
+            # flakes overlay bright (near) — the two-pass depth break is
+            # what keeps a 500-flake storm from reading as one flat,
+            # uniform sheet of dots.
+            painter.setPen(Qt.NoPen)
+            dim = QColor(255, 255, 255, 130)
+            painter.setBrush(dim)
+            for flake in self._flakes:
+                if flake.size >= 4.5:
+                    continue
+                r = flake.size / 2.0
+                painter.drawEllipse(int(flake.x - r), int(flake.y - r),
+                                    int(flake.size), int(flake.size))
+            painter.setBrush(dot)
+            for flake in self._flakes:
+                if flake.size < 4.5:
+                    continue
+                r = flake.size / 2.0
+                painter.drawEllipse(int(flake.x - r), int(flake.y - r),
+                                    int(flake.size), int(flake.size))
         # Balls and snowmen sit on top of everything — they are the
         # only snow objects with real edges, so crisp circles read as
         # solid next to the soft dust.

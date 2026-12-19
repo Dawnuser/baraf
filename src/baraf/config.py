@@ -15,20 +15,32 @@ FLAKE_COUNT = 400
 FALL_SPEED_MIN = 40.0
 FALL_SPEED_MAX = 110.0
 
+# Modes: the three reference snow versions (Fulgy panel parity).
+# Light: sparse and gentle. Heavy: dense, a touch faster. Blizzard:
+# dense PLUS a gusty sideways wind — flakes read as horizontal streaks,
+# exactly the storm look in the reference promos.
+MODES = {
+    "light": {"flakes": 220, "speed": 1.0, "wind": 0.0},
+    "heavy": {"flakes": 520, "speed": 1.1, "wind": 0.0},
+    "blizzard": {"flakes": 620, "speed": 1.25, "wind": 160.0},
+}
+DEFAULT_MODE = "heavy"
+
 # Sway: sideways sine wobble so fall looks soft, not mechanical.
 SWAY_AMPLITUDE_MIN = 10.0
 SWAY_AMPLITUDE_MAX = 30.0
 SWAY_FREQ_MIN = 0.5
 SWAY_FREQ_MAX = 1.5
 
-# Flake look.
-FLAKE_SIZE_MIN = 2.0
-FLAKE_SIZE_MAX = 5.0
+# Flake look. A wider size range (2.5-6.5) reads natural — a uniform
+# field of identical dots reads graphic and cheap.
+FLAKE_SIZE_MIN = 2.5
+FLAKE_SIZE_MAX = 6.5
 
 # Pile: cap height in pixels so snow never grows into a wall.
-# (Snowhush keeps 14.0; 20 lets drifts crest visibly with the taller
-# per-flake growth above while staying below window titles.)
-PILE_MAX_HEIGHT = 20.0
+# (26 lets drifts crest into real rounded mounds in a demo-length run
+# while staying below window titles.)
+PILE_MAX_HEIGHT = 26.0
 # Pile columns, Snowhush-style: per-column heights instead of one flat bar
 # (theirs are 2px; ours are wider to stay cheap in Python).
 PILE_COLUMN_WIDTH = 8.0

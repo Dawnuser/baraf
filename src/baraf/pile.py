@@ -13,9 +13,9 @@ from . import config
 from .desktop import Shelf
 
 # Height added to one column by a single settled flake, in pixels.
-# 1.5 makes ~10 landings read as a visible drift; 0.5 built sub-pixel
-# piles nobody could see in a demo-length run.
-PER_FLAKE_HEIGHT = 1.5
+# 2.2 makes a 30-second run read as a real rounded mound; thinner
+# growth looked like a jagged thin strip next to the references.
+PER_FLAKE_HEIGHT = 2.2
 
 
 class Pile:
@@ -66,13 +66,21 @@ class Pile:
     def settle(self, key: str, shelf: Shelf, x: float) -> None:
         """Record one flake landing on a shelf at x.
 
-        What: grows that x's column by one flake, up to the cap.
-        Why: capping at PILE_MAX_HEIGHT stops snow growing into a wall that
-        would swallow window titles.
+        What: grows the hit column by half a flake's height and each
+        neighbor by a quarter, all capped at PILE_MAX_HEIGHT.
+        Why: real snow spreads when it lands — dumping the whole flake
+        into one 8px column builds a spiky histogram that no amount of
+        render smoothing fully hides; splitting the landing makes the
+        drift crest soft by construction, exactly like the references.
         """
         cols = self._columns(key, shelf)
         i = self._col(shelf, x, len(cols))
-        cols[i] = min(cols[i] + PER_FLAKE_HEIGHT, config.PILE_MAX_HEIGHT)
+        cols[i] = min(cols[i] + PER_FLAKE_HEIGHT * 0.5,
+                      config.PILE_MAX_HEIGHT)
+        for side in (i - 1, i + 1):
+            if 0 <= side < len(cols):
+                cols[side] = min(cols[side] + PER_FLAKE_HEIGHT * 0.25,
+                                 config.PILE_MAX_HEIGHT)
 
     def surface_y(self, shelf: Shelf, key: str, x: float) -> float:
         """Return the y where a flake at x rests on this shelf right now.

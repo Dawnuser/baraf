@@ -7,6 +7,7 @@ poll, slide, fall, sweep, settle, paint — so a beginner sees the game loop
 plainly instead of chasing callbacks.
 """
 
+import math
 import random
 import time
 
@@ -70,19 +71,24 @@ class Engine:
         self._prev_bottom_surface = {}
         # The ball interactions: rolling/resting balls and snowmen.
         self.balls = Balls()
+        # Weather mode (light/heavy/blizzard) and its sideways wind.
+        self.mode = config.DEFAULT_MODE
+        self.wind = config.MODES[self.mode]["wind"]
         # Input poller the ball step reads — a plain function so the
         # self-test harness can substitute a scripted one.
         self._roll_held = lambda: alt_down() and lbutton_down()
 
     def _key(self, idx: int) -> str:
-        """Return the pile key for a shelf: its role, or its window index.
+        """Return the stable pile key for a shelf.
 
-        What: stable identity for the pile map.
-        Why: the base shelf keeps role 'bottom' through taskbar slides, so
-        its snow survives; plain windows fall back to index.
+        What: the shelf's role for floors, else its window handle,
+        else its list index as a last resort.
+        Why: the handle survives Z-order changes, monitor moves and
+        reflows — a window keeps its drift when clicked, focused, or
+        buried, exactly like the reference apps.
         """
-        role = self.shelves[idx].role
-        return role if role else f"win:{idx}"
+        shelf = self.shelves[idx]
+        return shelf.role or shelf.ident or f"win:{idx}"
 
     def _landing(self, f, prev_y: float) -> int | None:
         """Find the highest shelf this flake crossed into this frame, if any.
@@ -238,6 +244,23 @@ class Engine:
                 # the same drift it came from (that loop grows piles).
                 self.flakes.append(flake_mod.at(px, shelf.y + 2.0))
 
+    def set_mode(self, name: str) -> None:
+        """Switch the storm between the three reference versions.
+
+        What: looks the mode up in config.MODES and applies its flake
+        count, pace, and wind to the running engine.
+        Why: the reference panel offers fixed weather versions, not a
+        raw density dial — Light/Heavy/Blizzard each carry a tuned
+        combination, and one click must land all of it at once.
+        """
+        mode = config.MODES.get(name)
+        if mode is None:
+            return
+        self.mode = name
+        self.set_intensity(mode["flakes"])
+        self.set_speed(mode["speed"])
+        self.wind = mode["wind"]
+
     def set_intensity(self, count: int) -> None:
         """Live-tune how many flakes make up the storm (control panel).
 
@@ -299,12 +322,8 @@ class Engine:
         for shelf in self.shelves:
             if abs(self.cursor.y - shelf.y) > 40.0:
                 continue
-            key = shelf.role if shelf.role else None
-            if key is None:
-                idx = next((i for i, s in enumerate(self.shelves)
-                            if s is shelf), None)
-                key = "win:%d" % idx if idx is not None else None
-            if key is None:
+            key = shelf.role or shelf.ident
+            if not key:
                 continue
             cols = self.pile.heights.get(key)
             if not cols:
@@ -402,12 +421,8 @@ class Engine:
         for shelf in self.shelves:
             if abs(ball.y - shelf.y) > ball.r + 10.0:
                 continue
-            key = shelf.role if shelf.role else None
-            if key is None:
-                idx = next((i for i, s in enumerate(self.shelves)
-                            if s is shelf), None)
-                key = "win:%d" % idx if idx is not None else None
-            if key is None:
+            key = shelf.role or shelf.ident
+            if not key:
                 continue
             cols = self.pile.heights.get(key)
             if not cols:
@@ -485,6 +500,13 @@ class Engine:
         for f in self.flakes:
             prev_y = f.y
             flake_mod.update(f, dt * self.speed_mult, self.sim_time)
+            if self.wind:
+                # Gusty sideways push, phased per flake by its height so
+                # the storm sheets and ripples instead of moving as one
+                # rigid wall — the blizzard look from the references.
+                gust = self.wind * (0.55 + 0.45 * math.sin(
+                    self.sim_time * 0.9 + f.y * 0.012))
+                f.x += gust * dt
             push(f, self.cursor, dt)
             if self._outside(f):
                 self._respawn(f)
@@ -504,13 +526,16 @@ class Engine:
                 m = self.monitors[
                     random.randrange(len(self.monitors))]
                 fresh = flake_mod.new_flake(m[0], m[2], m[1])
-                fresh.y = m[1] - config.SPAWN_ABOVE_TOP
+                # Enter scattered across the sky, not from the top
+                # edge — raising intensity must thicken the whole
+                # storm at once, never pour a wave from the border.
+                fresh.y = random.uniform(m[1], m[3])
                 self.flakes.append(fresh)
         # Cap the list: slide-offs spawn extra loose flakes, so trim back to
         # the base count plus headroom instead of growing forever.
         self.flakes = self.flakes[: self.flake_count + 200]
         self.overlay.set_state(self.flakes, self.pile, self.shelves,
-                               self.balls)
+                               self.balls, self.wind)
         self.overlay.update()
 
     def run(self) -> int:
