@@ -14,11 +14,12 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from . import config, desktop, flake as flake_mod
+from .ball import Balls
 from .desktop import Shelf
 from .overlay import Overlay
 from .pile import Pile
 from .slide import SlideTracker
-from .sweep import Cursor, push
+from .sweep import Cursor, alt_down, lbutton_down, push
 
 
 class Engine:
@@ -67,6 +68,11 @@ class Engine:
         # window erodes by this much every tick until it is gone.
         self._shedding: dict = {}
         self._prev_bottom_surface = {}
+        # The ball interactions: rolling/resting balls and snowmen.
+        self.balls = Balls()
+        # Input poller the ball step reads — a plain function so the
+        # self-test harness can substitute a scripted one.
+        self._roll_held = lambda: alt_down() and lbutton_down()
 
     def _key(self, idx: int) -> str:
         """Return the pile key for a shelf: its role, or its window index.
@@ -274,6 +280,149 @@ class Engine:
         self.pile.shake_all()
         self._shedding.clear()
 
+    def _brush_step(self, dt: float) -> None:
+        """Plow fast no-click swipes through settled drifts.
+
+        What: when the cursor moves faster than BRUSH_SPEED_MIN, every
+        drift band it crosses loses column height around the cursor at
+        BRUSH_RATE scaled by speed, and some removed snow spawns as
+        tumbling flakes below the ledge.
+        Why: the reference demos show exactly this — "brush it off with
+        your cursor" / "push the snow off the Dock" — the swept path
+        goes clean in a smooth wipe, not a click, and the erosion rate
+        (not an instant delete) is what makes it read as brushing.
+        """
+        speed = (self.cursor.vx ** 2 + self.cursor.vy ** 2) ** 0.5
+        if speed < config.BRUSH_SPEED_MIN:
+            return
+        factor = min(speed / 1000.0, 2.0)
+        for shelf in self.shelves:
+            if abs(self.cursor.y - shelf.y) > 40.0:
+                continue
+            key = shelf.role if shelf.role else None
+            if key is None:
+                idx = next((i for i, s in enumerate(self.shelves)
+                            if s is shelf), None)
+                key = "win:%d" % idx if idx is not None else None
+            if key is None:
+                continue
+            cols = self.pile.heights.get(key)
+            if not cols:
+                continue
+            cw = config.PILE_COLUMN_WIDTH
+            i0 = max(0, int((self.cursor.x - config.BRUSH_RADIUS
+                             - shelf.left) / cw))
+            i1 = min(len(cols) - 1,
+                     int((self.cursor.x + config.BRUSH_RADIUS
+                          - shelf.left) / cw))
+            take = config.BRUSH_RATE * factor * dt
+            for i in range(i0, i1 + 1):
+                if cols[i] > 0.0:
+                    cols[i] = max(0.0, cols[i] - take)
+                    if random.random() < 0.05:
+                        x = shelf.left + (i + 0.5) * cw
+                        # Born below the shelf line so plowed snow
+                        # tumbles away instead of re-settling at once.
+                        self.flakes.append(flake_mod.at(x, shelf.y + 2.0))
+
+    def _ball_step(self) -> None:
+        """Run the Alt+drag snowball gesture for one frame.
+
+        What: while the roll modifier is held, a ball exists and eats
+        drift height under its footprint as it travels; on release it
+        rests on the nearest ledge, merging into a snowman when dropped
+        on another ball.
+        Why: this is the reference signature move — drag through a
+        drift, the ball grows; three stacked balls finish a snowman.
+        Absorbing per distance rolled (not per time) keeps growth tied
+        to the path actually taken, exactly like rolling real snow.
+        """
+        held = self._roll_held()
+        if held and self.balls.rolling is None:
+            self.balls.start(self.cursor.x, self.cursor.y)
+        if not held and self.balls.rolling is not None:
+            shelf_y = self._surface_under(self.balls.rolling)
+            self.balls.release(self.balls.rolling.x,
+                               self.balls.rolling.y, shelf_y)
+        if self.balls.rolling is None:
+            return
+        ball = self.balls.rolling
+        x_from = ball.x
+        # Eat the whole swept path this frame, not just the columns
+        # under the center — a cursor tick is 10-20px of travel and a
+        # teleport-sampled footprint hops straight over thin snow.
+        absorbed = self._ball_absorb(ball, x_from, self.cursor.x)
+        self.balls.roll_to(self.cursor.x, self.cursor.y, absorbed)
+
+    def _surface_under(self, ball) -> float | None:
+        """Find the ledge a released ball should sit on.
+
+        What: prefers the highest shelf whose span contains the ball
+        and whose line sits within a touching band of it; if nothing
+        is near, the highest surface below becomes the floor.
+        Why: a ball dropped on a window's drift band must rest on
+        THAT window's top — requiring the ledge to be strictly below
+        the cursor made every title-bar drop fall through to the
+        screen floor instead.
+        """
+        near = None
+        below = None
+        for shelf in self.shelves:
+            if not (shelf.left <= ball.x <= shelf.right):
+                continue
+            if abs(shelf.y - ball.y) <= 40.0:
+                if near is None or shelf.y < near:
+                    near = shelf.y
+            elif shelf.y >= ball.y:
+                if below is None or shelf.y < below:
+                    below = shelf.y
+        return near if near is not None else below
+
+    def _ball_absorb(self, ball, x_from: float, x_to: float) -> float:
+        """Eat drift height along the ball's swept path, return the meal.
+
+        What: for every shelf band the ball overlaps, subtract height
+        from all columns between its previous and current position
+        (padded by its radius), proportional to speed, and return the
+        total taken.
+        Why: rolling gathers — the drift visibly flattens where the
+        ball passed and the ball grows by the same measure; sampling
+        only the columns under the center would let a fast roll hop
+        clean over thin snow without picking anything up.
+        """
+        total = 0.0
+        # Rolling gathers only while MOVING — a held-but-still ball
+        # must not keep drinking the drift under it.
+        speed = (self.cursor.vx ** 2 + self.cursor.vy ** 2) ** 0.5
+        speed_factor = min(1.0, speed / 300.0)
+        if speed_factor <= 0.0:
+            return 0.0
+        lo = min(x_from, x_to) - ball.r
+        hi = max(x_from, x_to) + ball.r
+        for shelf in self.shelves:
+            if abs(ball.y - shelf.y) > ball.r + 10.0:
+                continue
+            key = shelf.role if shelf.role else None
+            if key is None:
+                idx = next((i for i, s in enumerate(self.shelves)
+                            if s is shelf), None)
+                key = "win:%d" % idx if idx is not None else None
+            if key is None:
+                continue
+            cols = self.pile.heights.get(key)
+            if not cols:
+                continue
+            cw = config.PILE_COLUMN_WIDTH
+            i0 = max(0, int((lo - shelf.left) / cw))
+            i1 = min(len(cols) - 1, int((hi - shelf.left) / cw))
+            for i in range(i0, i1 + 1):
+                if cols[i] > 0.0:
+                    take = min(cols[i],
+                                config.BALL_ABSORB * ball.r * speed_factor)
+                    cols[i] -= take
+                    total += take
+        return total
+
     def _tick(self) -> None:
         """Advance the whole world one frame.
 
@@ -330,6 +479,8 @@ class Engine:
 
         self._track_bottom()
         self.cursor.update(dt)
+        self._brush_step(dt)
+        self._ball_step()
         self.sim_time += dt * self.speed_mult
         for f in self.flakes:
             prev_y = f.y
@@ -358,7 +509,8 @@ class Engine:
         # Cap the list: slide-offs spawn extra loose flakes, so trim back to
         # the base count plus headroom instead of growing forever.
         self.flakes = self.flakes[: self.flake_count + 200]
-        self.overlay.set_state(self.flakes, self.pile, self.shelves)
+        self.overlay.set_state(self.flakes, self.pile, self.shelves,
+                               self.balls)
         self.overlay.update()
 
     def run(self) -> int:

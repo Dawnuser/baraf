@@ -53,6 +53,21 @@ SHED_TIME_FAST = 0.35
 SWEEP_RADIUS = 70.0
 SWEEP_FORCE = 180.0
 
+# Brush: a fast no-click swipe also plows through SETTLED drifts —
+# columns under the cursor erode smoothly and shed tumbling flakes,
+# so the swept path goes clean the way the reference videos show.
+BRUSH_SPEED_MIN = 350.0   # cursor px/s before a swipe starts plowing
+BRUSH_RADIUS = 42.0       # drift band a swipe clears around the cursor
+BRUSH_RATE = 120.0        # drift height removed per second at 1x speed
+
+# Snowballs: Alt+drag on snow rolls a ball that gathers as it travels.
+# Alt matches the reference apps' modifier (their Option key) so plain
+# clicks stay 100% pass-through and never fight window dragging.
+BALL_MIN_R = 4.0          # spawn radius
+BALL_MAX_R = 22.0         # growth cap
+BALL_ABSORB = 0.16        # drift height absorbed per pixel rolled
+SNOWMAN_TIERS = 3          # balls stacked to finish a snowman
+
 # Pause: skip rendering while a fullscreen app owns the screen or the
 # machine sleeps, so baraf never costs frames in games or video.
 FULLSCREEN_CHECK_EVERY_S = 1.0

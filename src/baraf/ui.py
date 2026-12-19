@@ -129,6 +129,11 @@ class ControlPanel(QWidget):
         modes.setStyleSheet(TEXT_DIM)
         root.addWidget(modes)
 
+        hint = QLabel("Alt+drag on snow to roll a ball — stack 3 for a "
+                      "snowman")
+        hint.setStyleSheet(TEXT_DIM)
+        root.addWidget(hint)
+
         buttons = QHBoxLayout()
         self.pause_btn = QPushButton("Pause")
         self.pause_btn.clicked.connect(self.toggle_pause)

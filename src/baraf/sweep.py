@@ -6,10 +6,33 @@ touchable — the cursor "sprays" drift instead of flakes falling through it.
 """
 
 import win32api
+import win32con
 
 from . import config
 from .desktop import system_scale
 from .flake import Flake
+
+
+def lbutton_down() -> bool:
+    """Report whether the physical left mouse button is held.
+
+    What: polls the global asynchronous key state of VK_LBUTTON.
+    Why: the overlay is click-through by design, so the only way to
+    learn about clicks is to read them from Windows without receiving
+    them — snowball rolling needs to know the button is down.
+    """
+    return bool(win32api.GetAsyncKeyState(win32con.VK_LBUTTON) & 0x8000)
+
+
+def alt_down() -> bool:
+    """Report whether Alt is held.
+
+    What: polls the global asynchronous key state of VK_MENU.
+    Why: Alt is baraf's roll modifier, matching the reference apps'
+    Option-key gesture — plain clicks must stay pass-through, so the
+    ball gesture borrows a key that never moves windows.
+    """
+    return bool(win32api.GetAsyncKeyState(win32con.VK_MENU) & 0x8000)
 
 
 class Cursor:
