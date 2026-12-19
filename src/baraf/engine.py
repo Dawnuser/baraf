@@ -343,6 +343,18 @@ class Engine:
                 self.pile.settle(self._key(landing), self.shelves[landing],
                                  f.x)
                 self._respawn(f)
+        # Top up toward the target: the intensity slider raises the
+        # storm size live, and respawns recycle flakes one-for-one
+        # instead of adding, so growth must happen here. A few per tick
+        # fills the slider's request in about a second without a burst.
+        if len(self.flakes) < self.flake_count:
+            need = min(self.flake_count - len(self.flakes), 8)
+            for _ in range(need):
+                m = self.monitors[
+                    random.randrange(len(self.monitors))]
+                fresh = flake_mod.new_flake(m[0], m[2], m[1])
+                fresh.y = m[1] - config.SPAWN_ABOVE_TOP
+                self.flakes.append(fresh)
         # Cap the list: slide-offs spawn extra loose flakes, so trim back to
         # the base count plus headroom instead of growing forever.
         self.flakes = self.flakes[: self.flake_count + 200]

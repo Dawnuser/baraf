@@ -88,13 +88,15 @@ class ControlPanel(QWidget):
             "QLabel { font-size: 12px; %s }"
             "QSlider::groove:horizontal { height: 4px;"
             " background: #3a4150; border-radius: 2px; }"
+            "QSlider::sub-page:horizontal { background: %s;"
+            " border-radius: 2px; }"
             "QSlider::handle:horizontal { width: 14px; height: 14px;"
             " margin: -5px 0; border-radius: 7px; background: %s; }"
             "QPushButton { background: #2c313c; color: #eef3fa;"
             " border: none; border-radius: 8px; padding: 6px 10px;"
             " font-size: 12px; }"
             "QPushButton:hover { background: #3a4150; }"
-            % (CARD_BG, TEXT_DIM, ACCENT))
+            % (CARD_BG, TEXT_DIM, ACCENT, ACCENT))
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 14)
