@@ -10,7 +10,8 @@ and see-through, Windows makes it click-through, paintEvent draws the snow.
 import win32con
 import win32gui
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPolygonF
+from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPolygonF,
+                           QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
 from . import config, desktop
@@ -204,63 +205,83 @@ class Overlay(QWidget):
             r = flake.size / 2.0
             painter.drawEllipse(int(flake.x - r), int(flake.y - r),
                                 int(flake.size), int(flake.size))
-        # Balls and snowmen sit on top of everything — they are the
-        # only snow objects with real edges, so crisp circles read as
-        # solid next to the soft dust.
+        # Balls and snowmen sit on top of everything, shaded like the
+        # reference — a radial highlight, a cool gray-blue base, and a
+        # soft shadow beneath, never flat white stickers.
         if self._balls is not None:
             rolling, resting, snowmen = self._balls.drawables()
-            body = QColor(255, 255, 255, 240)
-            rim = QColor(190, 205, 225, 90)
             for ball in resting:
-                self._draw_ball(painter, ball.x, ball.y, ball.r,
-                                body, rim)
+                self._draw_ball(painter, ball.x, ball.y, ball.r)
             if rolling is not None:
                 self._draw_ball(painter, rolling.x, rolling.y,
-                                rolling.r, body, rim)
+                                rolling.r)
             for man in snowmen:
-                self._draw_snowman(painter, man, body, rim)
+                self._draw_snowman(painter, man)
 
-    def _draw_ball(self, painter, x: float, y: float, r: float,
-                   body: QColor, rim: QColor) -> None:
-        """Paint one snowball: filled circle with a soft lower rim.
+    def _draw_ball(self, painter, x: float, y: float, r: float) -> None:
+        """Paint one snowball the reference way: shaded sphere.
 
-        What: a body circle plus a faint arc along the underside.
-        Why: the rim shades the ball so it reads as a rounded object
-        lying on snow rather than a flat white sticker.
+        What: a soft shadow ellipse under the ball, then the body as a
+        radial gradient — bright highlight up-left, cool gray-blue at
+        the lower rim.
+        Why: hero-3's balls read as "rounded with subtle gray-blue
+        shading and a faint shadow beneath, not flat" — the gradient
+        and shadow are what make a white circle read as a 3D object
+        sitting on snow instead of a sticker.
         """
-        painter.setBrush(body)
+        # Shadow: slightly wider than the ball, sunk below its base.
         painter.setPen(Qt.NoPen)
-        painter.drawEllipse(int(x - r), int(y - r), int(r * 2), int(r * 2))
-        painter.setPen(rim)
-        painter.setBrush(Qt.NoBrush)
-        painter.drawArc(int(x - r * 0.7), int(y + r * 0.1),
-                        int(r * 1.4), int(r * 0.9), 20 * 16, 140 * 16)
+        painter.setBrush(QColor(60, 70, 90, 60))
+        painter.drawEllipse(int(x - r * 1.05), int(y + r * 0.35),
+                            int(r * 2.1), int(r * 0.9))
+        # Body: radial highlight centered up-left of the sphere.
+        grad = QRadialGradient(
+            QPointF(x - r * 0.35, y - r * 0.4), r * 1.6)
+        grad.setColorAt(0.0, QColor(255, 255, 255, 252))
+        grad.setColorAt(0.55, QColor(242, 246, 252, 240))
+        grad.setColorAt(1.0, QColor(196, 208, 228, 226))
+        painter.setBrush(grad)
+        painter.drawEllipse(int(x - r), int(y - r),
+                            int(r * 2), int(r * 2))
 
-    def _draw_snowman(self, painter, man, body: QColor,
-                      rim: QColor) -> None:
-        """Paint a finished snowman: stacked tiers plus a simple face.
+    def _draw_snowman(self, painter, man) -> None:
+        """Paint a finished snowman the reference way.
 
-        What: circles bottom-up from the base line, eyes and a nose on
-        the top tier once all three tiers exist.
-        Why: the face marks the finished build exactly like the
-        references — the moment the third ball lands, it stops being
-        balls and becomes a little character standing on the ledge.
+        What: gradient-shaded tiers bottom-up, then — once all three
+        tiers exist — coal eyes, a carrot nose, a red scarf band at
+        the neck, and dark buttons down the middle tier.
+        Why: hero-3 shows the third ball landing and the figure
+        decorating itself with "a face, red scarf, and buttons" — the
+        scarf and buttons are what turn three balls into a character,
+        and the same sphere shading as the loose balls keeps every
+        snow object in one visual language.
         """
-        painter.setBrush(body)
         painter.setPen(Qt.NoPen)
         cy = man.y
         centers = []
+        prev_r = None
         for r in man.tiers:
-            cy -= r
+            if prev_r is None:
+                cy -= r
+            else:
+                # Rest ON the tier below, dipping in slightly (a quarter
+                # of the smaller radius): every sphere stays ~75%
+                # exposed at ANY scale. Sinking tiers deep into each
+                # other fused small snowmen into blobs.
+                cy -= r + prev_r - 0.25 * min(r, prev_r)
+            grad = QRadialGradient(
+                QPointF(man.x - r * 0.35, cy - r * 0.4), r * 1.6)
+            grad.setColorAt(0.0, QColor(255, 255, 255, 252))
+            grad.setColorAt(0.55, QColor(242, 246, 252, 240))
+            grad.setColorAt(1.0, QColor(196, 208, 228, 226))
+            painter.setBrush(grad)
             painter.drawEllipse(int(man.x - r), int(cy - r),
                                 int(r * 2), int(r * 2))
             centers.append((man.x, cy, r))
-            # Tiers kiss, barely overlapping — the figure must read as
-            # three distinct balls; deep sinking fused them into one
-            # lumpy blob at reference ball sizes.
-            cy -= r * 0.28
+            prev_r = r
         # A faint rim per tier: pure-white-on-white junctions read as
         # one blob; the soft edge is what separates the spheres.
+        rim = QColor(190, 205, 225, 90)
         painter.setPen(rim)
         painter.setBrush(Qt.NoBrush)
         for (cx, cyy, r) in centers:
@@ -268,6 +289,7 @@ class Overlay(QWidget):
                                 int(r * 2), int(r * 2))
         if len(centers) >= config.SNOWMAN_TIERS and centers:
             top_x, top_y, top_r = centers[-1]
+            painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(28, 32, 40))
             eye = max(2.0, top_r * 0.16)
             for side in (-1, 1):
@@ -281,3 +303,28 @@ class Overlay(QWidget):
                 QPointF(top_x, top_y + top_r * 0.18)])
             painter.setBrush(QColor(235, 140, 60))
             painter.drawPolygon(nose)
+            # Scarf: a red band wrapped at the neck (the seam between
+            # the head and the tier below), with a short hanging tail.
+            mid_x, mid_y, mid_r = centers[-2]
+            neck_y = top_y + top_r * 0.92
+            band = QPolygonF([
+                QPointF(mid_x - mid_r * 0.95, neck_y - top_r * 0.16),
+                QPointF(mid_x + mid_r * 0.95, neck_y - top_r * 0.16),
+                QPointF(mid_x + mid_r * 0.8, neck_y + top_r * 0.34),
+                QPointF(mid_x - mid_r * 0.8, neck_y + top_r * 0.34)])
+            painter.setBrush(QColor(198, 60, 54, 235))
+            painter.drawPolygon(band)
+            tail = QPolygonF([
+                QPointF(mid_x + mid_r * 0.25, neck_y + top_r * 0.3),
+                QPointF(mid_x + mid_r * 0.6, neck_y + top_r * 0.3),
+                QPointF(mid_x + mid_r * 0.5, neck_y + top_r * 1.15),
+                QPointF(mid_x + mid_r * 0.18, neck_y + top_r * 1.05)])
+            painter.drawPolygon(tail)
+            # Buttons: three dark dots down the middle tier's front.
+            painter.setBrush(QColor(28, 32, 40))
+            btn = max(1.6, mid_r * 0.14)
+            for k in (-0.28, 0.06, 0.38):
+                painter.drawEllipse(
+                    int(mid_x - btn / 2),
+                    int(mid_y + mid_r * k - btn / 2),
+                    int(btn), int(btn))

@@ -12,12 +12,13 @@ import math
 from . import config
 from .desktop import Shelf
 
-# Height a settled flake adds, by surface kind (hero-3.mp4 proportions):
+# Height a settled flake adds, by surface kind (hero-3 proportions):
 # window tops hold thin, gently uneven ridges (~10px even late in the
 # promo), while the Dock/taskbar grows a much taller, smoother cap
-# (~25-35px) — so windows and floors grow at different rates.
-PER_FLAKE_WINDOW = 1.4
-PER_FLAKE_FLOOR = 2.6
+# (~25-35px). The differential frame read measured ~1-3px of growth
+# per second on both — gentle, continuous accumulation.
+PER_FLAKE_WINDOW = 1.6
+PER_FLAKE_FLOOR = 3.2
 PILE_CAP_WINDOW = 14.0
 PILE_CAP_FLOOR = 30.0
 
@@ -58,15 +59,35 @@ class Pile:
     def _columns(self, key: str, shelf: Shelf) -> list:
         """Return the height list for a shelf, sizing it on first touch.
 
-        What: creates zeroed columns sized to the live shelf span on demand.
-        Why: shelf widths change as windows resize — sizing lazily from the
-        live shelf keeps columns aligned with no resize handler.
+        What: creates zeroed columns sized to the live shelf span on
+        demand — and when the shelf's width CHANGES (a window resize),
+        rescales the existing heights onto the new column count instead
+        of zeroing them.
+        Why: hero-3 shows a resized window's ridge riding the resize:
+        it "shifts with it and extends across the resized top, with no
+        obvious shape/thickness change". Snow conserves its mass and
+        re-spreads; wiping it on every resize read as the snow
+        blinking out of existence.
         """
         width = max(shelf.right - shelf.left, 1)
         count = max(int(math.ceil(width / config.PILE_COLUMN_WIDTH)), 1)
         cols = self.heights.get(key)
-        if cols is None or len(cols) != count:
+        if cols is None:
             cols = [0.0] * count
+            self.heights[key] = cols
+        elif len(cols) != count:
+            # Linear rescale: sample the old profile at the new
+            # columns' relative positions — the same drift, re-spread.
+            old_n = len(cols)
+            rescaled = []
+            for i in range(count):
+                pos = (i + 0.5) / count * old_n - 0.5
+                lo = max(0, min(old_n - 1, int(math.floor(pos))))
+                hi = min(old_n - 1, lo + 1)
+                frac = max(0.0, min(1.0, pos - lo))
+                rescaled.append(cols[lo] * (1.0 - frac)
+                                + cols[hi] * frac)
+            cols = rescaled
             self.heights[key] = cols
         return cols
 

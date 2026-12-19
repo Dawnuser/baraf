@@ -14,7 +14,7 @@ import time
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from . import config, desktop, flake as flake_mod
+from . import config, desktop, flake as flake_mod, pile as pile_mod
 from .ball import Balls
 from .desktop import Shelf
 from .overlay import Overlay
@@ -308,17 +308,21 @@ class Engine:
 
         What: when the cursor moves faster than BRUSH_SPEED_MIN, every
         drift band it crosses loses column height around the cursor at
-        BRUSH_RATE scaled by speed, and some removed snow spawns as
-        tumbling flakes below the ledge.
-        Why: the reference demos show exactly this — "brush it off with
-        your cursor" / "push the snow off the Dock" — the swept path
-        goes clean in a smooth wipe, not a click, and the erosion rate
-        (not an instant delete) is what makes it read as brushing.
+        BRUSH_RATE scaled by speed — and the eroded snow is PUSHED
+        into the columns just ahead of the sweep, spilling over the
+        ledge edge as tumbling flakes when it reaches the end.
+        Why: the reference demos show brushing as MOVING snow — the
+        blade piles it ahead and it pours off the edge. Deleting the
+        height in place read as "it just disappears", which the user
+        rejected; conserving the mass is what makes it feel like
+        snow being pushed by a hand.
         """
         speed = (self.cursor.vx ** 2 + self.cursor.vy ** 2) ** 0.5
         if speed < config.BRUSH_SPEED_MIN:
             return
         factor = min(speed / 1000.0, 2.0)
+        # Sweep direction: sign of horizontal travel (default right).
+        dirx = 1 if self.cursor.vx >= 0 else -1
         for shelf in self.shelves:
             if abs(self.cursor.y - shelf.y) > 40.0:
                 continue
@@ -335,14 +339,39 @@ class Engine:
                      int((self.cursor.x + config.BRUSH_RADIUS
                           - shelf.left) / cw))
             take = config.BRUSH_RATE * factor * dt
+            pushed = 0.0
             for i in range(i0, i1 + 1):
                 if cols[i] > 0.0:
+                    got = min(cols[i], take)
                     cols[i] = max(0.0, cols[i] - take)
-                    if random.random() < 0.05:
-                        x = shelf.left + (i + 0.5) * cw
-                        # Born below the shelf line so plowed snow
-                        # tumbles away instead of re-settling at once.
-                        self.flakes.append(flake_mod.at(x, shelf.y + 2.0))
+                    pushed += got
+            if pushed <= 0.0:
+                continue
+            # Deposit the pushed snow AHEAD of the sweep — two brush
+            # radii out, past the cell being measured/cleaned, so the
+            # mound forms visibly in front of the wipe instead of
+            # riding inside it. A capped column passes its leftover
+            # further out; only when the whole span is full does the
+            # remainder pour off the ledge edge as flakes — mass is
+            # never silently destroyed.
+            head = int((self.cursor.x
+                        + dirx * config.BRUSH_RADIUS * 2
+                        - shelf.left) / cw)
+            cap = (pile_mod.PILE_CAP_FLOOR if shelf.role
+                   else pile_mod.PILE_CAP_WINDOW)
+            left = pushed
+            i = head
+            while left > 0.01 and 0 <= i < len(cols):
+                room = max(0.0, cap - cols[i])
+                give = min(room, left)
+                cols[i] += give
+                left -= give
+                i += dirx
+            if left > 0.01:
+                edge_x = shelf.right if dirx > 0 else shelf.left
+                for _ in range(max(1, int(left / 2.0))):
+                    self.flakes.append(
+                        flake_mod.at(edge_x, shelf.y + 2.0))
 
     def _ball_step(self) -> None:
         """Run the Alt+drag snowball gesture for one frame.
