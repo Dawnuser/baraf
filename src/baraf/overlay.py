@@ -10,8 +10,7 @@ and see-through, Windows makes it click-through, paintEvent draws the snow.
 import win32con
 import win32gui
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen,
-                           QPolygonF)
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from . import config, desktop
@@ -173,41 +172,38 @@ class Overlay(QWidget):
                 path.lineTo(shelf.right, shelf.y)
                 path.lineTo(shelf.left, shelf.y)
                 path.closeSubpath()
-                painter.drawPath(path)
+                # Partially occluded ledge: draw only the spans the eye
+                # can actually see, so a drift never floats over the
+                # window in front and never vanishes because part of
+                # its ledge got covered.
+                draw_spans = shelf.spans or [(shelf.left, shelf.right)]
+                for (a, b) in draw_spans:
+                    painter.save()
+                    painter.setClipRect(a, shelf.y - 40.0,
+                                        max(b - a, 1), 60.0,
+                                        Qt.IntersectClip)
+                    painter.drawPath(path)
+                    painter.restore()
         dot = QColor(255, 255, 255, 200)
-        if self._wind:
-            # Blizzard: flakes render as wind-streaks — short lines
-            # trailing against the gust, the storm look in the promos.
-            painter.setRenderHint(QPainter.Antialiasing)
-            pen = QPen(dot)
-            pen.setWidthF(2.2)
-            pen.setCapStyle(Qt.RoundCap)
-            painter.setPen(pen)
-            tail = self._wind * 0.05
-            for flake in self._flakes:
-                painter.drawLine(int(flake.x - tail), int(flake.y),
-                                 int(flake.x), int(flake.y))
-        else:
-            # Two-tone dots: small flakes paint dim (distance), large
-            # flakes overlay bright (near) — the two-pass depth break is
-            # what keeps a 500-flake storm from reading as one flat,
-            # uniform sheet of dots.
-            painter.setPen(Qt.NoPen)
-            dim = QColor(255, 255, 255, 130)
-            painter.setBrush(dim)
-            for flake in self._flakes:
-                if flake.size >= 4.5:
-                    continue
-                r = flake.size / 2.0
-                painter.drawEllipse(int(flake.x - r), int(flake.y - r),
-                                    int(flake.size), int(flake.size))
-            painter.setBrush(dot)
-            for flake in self._flakes:
-                if flake.size < 4.5:
-                    continue
-                r = flake.size / 2.0
-                painter.drawEllipse(int(flake.x - r), int(flake.y - r),
-                                    int(flake.size), int(flake.size))
+        # All modes render round dots — hero-3.mp4 shows even the
+        # heaviest wind as round flakes traveling diagonally; line
+        # streaks read as "lines going here and there", not snow.
+        painter.setPen(Qt.NoPen)
+        dim = QColor(255, 255, 255, 130)
+        painter.setBrush(dim)
+        for flake in self._flakes:
+            if flake.size >= 4.5:
+                continue
+            r = flake.size / 2.0
+            painter.drawEllipse(int(flake.x - r), int(flake.y - r),
+                                int(flake.size), int(flake.size))
+        painter.setBrush(dot)
+        for flake in self._flakes:
+            if flake.size < 4.5:
+                continue
+            r = flake.size / 2.0
+            painter.drawEllipse(int(flake.x - r), int(flake.y - r),
+                                int(flake.size), int(flake.size))
         # Balls and snowmen sit on top of everything — they are the
         # only snow objects with real edges, so crisp circles read as
         # solid next to the soft dust.

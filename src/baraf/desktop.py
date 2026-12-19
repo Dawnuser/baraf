@@ -37,6 +37,11 @@ class Shelf:
     y: int
     role: str = ""
     ident: str = ""
+    # Draw-clip spans (shelf x-ranges actually exposed to the eye) —
+    # None means the whole span is visible. Settling ignores them; only
+    # rendering clips, so snow behind a covering window survives and
+    # reappears when that window moves away.
+    spans: "list | None" = None
 
 
 def system_scale() -> float:
@@ -132,16 +137,22 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
                 edge_top = True
         if right - left < 50 or bottom - top < 50:
             return
-        # Occlusion: if a window above covers this one's top strip, its
-        # ledge is invisible — snow would pile in mid-air over the front
-        # window. Only genuinely exposed tops become shelves.
+        # Occlusion: a fully hidden top strip is no ledge at all, and a
+        # PARTIALLY hidden one still snows on its exposed part — so the
+        # shelf survives with draw-clip spans instead of being dropped.
+        # Dropping partials made every stacked window lose its drift
+        # the frame a front window covered its strip (the snow looked
+        # like it vanished on a plain click).
         strip_bot = min(top + 24, bottom)
         strip_area = max(1, (right - left) * (strip_bot - top))
         covered = 0
+        cover_spans = []
         for (el, et, er, eb) in exposed:
             ox = max(0, min(right, er) - max(left, el))
             oy = max(0, min(strip_bot, eb) - max(top, et))
-            covered += ox * oy
+            if ox > 0 and oy > 0:
+                covered += ox * oy
+                cover_spans.append((max(left, el), min(right, er)))
         if covered >= 0.85 * strip_area:
             return
         exposed.append((left, top, right, bottom))
@@ -150,8 +161,23 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
         inset = int(config.LEDGE_INSET)
         if right - left < 2 * inset + 8:
             return
+        # Exposed sub-spans of the ledge: the shelf span minus every
+        # covering window's interval, merged and sorted.
+        spans = None
+        if cover_spans:
+            spans = []
+            cur = left
+            for (cl, cr) in sorted(cover_spans):
+                if cl > cur:
+                    spans.append((cur, min(cl, right)))
+                cur = max(cur, cr)
+            if cur < right:
+                spans.append((cur, right))
+            spans = [(a, b) for a, b in spans if b - a >= 8]
+            if not spans:
+                return
         tops.append(Shelf(left=left + inset, right=right - inset,
-                          y=top, ident=str(hwnd)))
+                          y=top, ident=str(hwnd), spans=spans))
 
     win32gui.EnumWindows(callback, None)
     return tops

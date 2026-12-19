@@ -12,17 +12,34 @@ import math
 from . import config
 from .desktop import Shelf
 
-# Height added to one column by a single settled flake, in pixels.
-# 2.2 makes a 30-second run read as a real rounded mound; thinner
-# growth looked like a jagged thin strip next to the references.
-PER_FLAKE_HEIGHT = 2.2
+# Height a settled flake adds, by surface kind (hero-3.mp4 proportions):
+# window tops hold thin, gently uneven ridges (~10px even late in the
+# promo), while the Dock/taskbar grows a much taller, smoother cap
+# (~25-35px) — so windows and floors grow at different rates.
+PER_FLAKE_WINDOW = 1.4
+PER_FLAKE_FLOOR = 2.6
+PILE_CAP_WINDOW = 14.0
+PILE_CAP_FLOOR = 30.0
+
+
+def _growth(shelf: Shelf) -> tuple:
+    """Growth rate and cap for one shelf's kind.
+
+    What: windows get the thin-ridge pair, floors the tall-cap pair.
+    Why: matching the reference silhouette is a growth-rate problem,
+    not just a render problem — a uniform rate cannot produce a
+    10px window ridge beside a 30px Dock cap on the same screen.
+    """
+    if shelf.role:
+        return PER_FLAKE_FLOOR, PILE_CAP_FLOOR
+    return PER_FLAKE_WINDOW, PILE_CAP_WINDOW
 
 
 class Pile:
     """Snow depth per column of every shelf, keyed by a stable shelf key.
 
-    What: maps a key (the shelf's role, or its window index) to a list of
-    column heights, each capped at PILE_MAX_HEIGHT.
+    What: maps a key (the shelf's role, or its window handle) to a list
+    of column heights, each capped at that shelf kind's limit.
     Why: each monitor's floor keeps its own role ('bottom:0',
     'bottom:1', ...) — keying by role lets piled snow ride that
     monitor's taskbar or screen base without two floors wiping each
@@ -67,20 +84,19 @@ class Pile:
         """Record one flake landing on a shelf at x.
 
         What: grows the hit column by half a flake's height and each
-        neighbor by a quarter, all capped at PILE_MAX_HEIGHT.
+        neighbor by a quarter, all capped at this shelf kind's cap.
         Why: real snow spreads when it lands — dumping the whole flake
         into one 8px column builds a spiky histogram that no amount of
         render smoothing fully hides; splitting the landing makes the
         drift crest soft by construction, exactly like the references.
         """
+        per, cap = _growth(shelf)
         cols = self._columns(key, shelf)
         i = self._col(shelf, x, len(cols))
-        cols[i] = min(cols[i] + PER_FLAKE_HEIGHT * 0.5,
-                      config.PILE_MAX_HEIGHT)
+        cols[i] = min(cols[i] + per * 0.5, cap)
         for side in (i - 1, i + 1):
             if 0 <= side < len(cols):
-                cols[side] = min(cols[side] + PER_FLAKE_HEIGHT * 0.25,
-                                 config.PILE_MAX_HEIGHT)
+                cols[side] = min(cols[side] + per * 0.25, cap)
 
     def surface_y(self, shelf: Shelf, key: str, x: float) -> float:
         """Return the y where a flake at x rests on this shelf right now.

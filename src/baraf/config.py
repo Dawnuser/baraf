@@ -15,14 +15,15 @@ FLAKE_COUNT = 400
 FALL_SPEED_MIN = 40.0
 FALL_SPEED_MAX = 110.0
 
-# Modes: the three reference snow versions (Fulgy panel parity).
-# Light: sparse and gentle. Heavy: dense, a touch faster. Blizzard:
-# dense PLUS a gusty sideways wind — flakes read as horizontal streaks,
-# exactly the storm look in the reference promos.
+# Modes: the three reference snow versions. Light: sparse and gentle.
+# Heavy: dense, a touch faster (hero-3's checked mode — round dots,
+# never lines). Blizzard: dense PLUS a strong gusty sideways wind so
+# the whole storm travels on a clear diagonal — still round flakes,
+# matching every reference frame.
 MODES = {
     "light": {"flakes": 220, "speed": 1.0, "wind": 0.0},
     "heavy": {"flakes": 520, "speed": 1.1, "wind": 0.0},
-    "blizzard": {"flakes": 620, "speed": 1.25, "wind": 160.0},
+    "blizzard": {"flakes": 620, "speed": 1.25, "wind": 240.0},
 }
 DEFAULT_MODE = "heavy"
 
@@ -37,10 +38,6 @@ SWAY_FREQ_MAX = 1.5
 FLAKE_SIZE_MIN = 2.5
 FLAKE_SIZE_MAX = 6.5
 
-# Pile: cap height in pixels so snow never grows into a wall.
-# (26 lets drifts crest into real rounded mounds in a demo-length run
-# while staying below window titles.)
-PILE_MAX_HEIGHT = 26.0
 # Pile columns, Snowhush-style: per-column heights instead of one flat bar
 # (theirs are 2px; ours are wider to stay cheap in Python).
 PILE_COLUMN_WIDTH = 8.0
@@ -55,10 +52,11 @@ PILE_OVERHANG_PX = 0.0
 # Slide: window drag speed (pixels/second) above which piled snow shakes loose.
 SLIDE_VELOCITY_THRESHOLD = 600.0
 # Shed: seconds over which a dragged window's drift melts into tumbling
-# flakes. Slow drags shed gently (~0.9s), a hard fling sheds fast (~0.35s)
-# — the reference apps stream snow off a moving window, never blink it
-# away in one frame.
-SHED_TIME_SLOW = 0.9
+# flakes. Slow drags shed gently (~1.6s — the drift visibly rides the
+# window while it thins), a hard fling sheds fast (~0.35s) — the
+# reference apps stream snow off a moving window, never blink it away
+# in one frame.
+SHED_TIME_SLOW = 1.6
 SHED_TIME_FAST = 0.35
 
 # Sweep: cursor push radius (pixels) and strength (pixels/second^2).
