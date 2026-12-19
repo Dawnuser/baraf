@@ -73,9 +73,12 @@ BRUSH_RATE = 120.0        # drift height removed per second at 1x speed
 # Snowballs: Alt+drag on snow rolls a ball that gathers as it travels.
 # Alt matches the reference apps' modifier (their Option key) so plain
 # clicks stay 100% pass-through and never fight window dragging.
-BALL_MIN_R = 4.0          # spawn radius
+BALL_MIN_R = 6.0          # spawn radius — smaller reads as a crumb,
+                          # the reference balls start as visible spheres
 BALL_MAX_R = 22.0         # growth cap
-BALL_ABSORB = 0.16        # drift height absorbed per pixel rolled
+BALL_ABSORB = 0.30        # drift height absorbed per pixel rolled —
+                          # thin window ridges must still grow a ball
+                          # visibly, matching the reference roll feel
 SNOWMAN_TIERS = 3          # balls stacked to finish a snowman
 
 # Pause: skip rendering while a fullscreen app owns the screen or the

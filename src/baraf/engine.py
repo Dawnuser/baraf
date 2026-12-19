@@ -360,8 +360,16 @@ class Engine:
         if held and self.balls.rolling is None:
             self.balls.start(self.cursor.x, self.cursor.y)
         if not held and self.balls.rolling is not None:
-            shelf_y = self._surface_under(self.balls.rolling)
-            self.balls.release(self.balls.rolling.x,
+            shelf = self._surface_under(self.balls.rolling)
+            shelf_y = shelf.y if shelf is not None else None
+            r = self.balls.rolling.r
+            drop_x = self.balls.rolling.x
+            if shelf is not None:
+                # Rest INSIDE the ledge: a ball hanging half off a
+                # window edge reads as broken — clamp it into the span.
+                drop_x = min(max(drop_x, shelf.left + r * 0.4),
+                             shelf.right - r * 0.4)
+            self.balls.release(drop_x,
                                self.balls.rolling.y, shelf_y)
         if self.balls.rolling is None:
             return
@@ -371,18 +379,28 @@ class Engine:
         # under the center — a cursor tick is 10-20px of travel and a
         # teleport-sampled footprint hops straight over thin snow.
         absorbed = self._ball_absorb(ball, x_from, self.cursor.x)
-        self.balls.roll_to(self.cursor.x, self.cursor.y, absorbed)
+        # A ball riding a window ledge stays ON that ledge: clamp the
+        # roll to the shelf span so it never wanders past the window's
+        # edges into thin air (the reference balls track surfaces).
+        ride = self._surface_under(ball)
+        roll_x = self.cursor.x
+        if ride is not None:
+            roll_x = min(max(roll_x, ride.left + ball.r * 0.5),
+                        ride.right - ball.r * 0.5)
+        self.balls.roll_to(roll_x, self.cursor.y, absorbed)
 
-    def _surface_under(self, ball) -> float | None:
-        """Find the ledge a released ball should sit on.
+    def _surface_under(self, ball):
+        """Find the ledge a released or rolling ball belongs to.
 
         What: prefers the highest shelf whose span contains the ball
         and whose line sits within a touching band of it; if nothing
-        is near, the highest surface below becomes the floor.
+        is near, the highest surface below becomes the floor. Returns
+        the Shelf itself (span included) or None.
         Why: a ball dropped on a window's drift band must rest on
         THAT window's top — requiring the ledge to be strictly below
         the cursor made every title-bar drop fall through to the
-        screen floor instead.
+        screen floor instead. The full shelf (not just its y) also
+        powers the edge clamps that keep balls inside the ledge.
         """
         near = None
         below = None
@@ -390,11 +408,11 @@ class Engine:
             if not (shelf.left <= ball.x <= shelf.right):
                 continue
             if abs(shelf.y - ball.y) <= 40.0:
-                if near is None or shelf.y < near:
-                    near = shelf.y
+                if near is None or shelf.y < near.y:
+                    near = shelf
             elif shelf.y >= ball.y:
-                if below is None or shelf.y < below:
-                    below = shelf.y
+                if below is None or shelf.y < below.y:
+                    below = shelf
         return near if near is not None else below
 
     def _ball_absorb(self, ball, x_from: float, x_to: float) -> float:

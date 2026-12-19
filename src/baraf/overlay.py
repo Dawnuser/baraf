@@ -255,7 +255,17 @@ class Overlay(QWidget):
             painter.drawEllipse(int(man.x - r), int(cy - r),
                                 int(r * 2), int(r * 2))
             centers.append((man.x, cy, r))
-            cy -= r * 0.55  # tiers sink into each other, not stacked dry
+            # Tiers kiss, barely overlapping — the figure must read as
+            # three distinct balls; deep sinking fused them into one
+            # lumpy blob at reference ball sizes.
+            cy -= r * 0.28
+        # A faint rim per tier: pure-white-on-white junctions read as
+        # one blob; the soft edge is what separates the spheres.
+        painter.setPen(rim)
+        painter.setBrush(Qt.NoBrush)
+        for (cx, cyy, r) in centers:
+            painter.drawEllipse(int(cx - r), int(cyy - r),
+                                int(r * 2), int(r * 2))
         if len(centers) >= config.SNOWMAN_TIERS and centers:
             top_x, top_y, top_r = centers[-1]
             painter.setBrush(QColor(28, 32, 40))

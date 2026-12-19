@@ -46,6 +46,21 @@ class Snowman:
     tiers: list = field(default_factory=list)
 
 
+def _tier_radius(raw: float, below: float) -> float:
+    """Fit an incoming ball's radius into a snowman-proportioned tier.
+
+    What: clamps the raw radius between 55% and 85% of the tier below
+    (never under BALL_MIN_R).
+    Why: a snowball rolled fat next to a small base would otherwise
+    swallow the ball beneath it — concentric tiers with wild size
+    ratios render as one blob, not three balls. Reference snowmen
+    keep each tier a similar, gently shrinking sphere.
+    """
+    lo = max(config.BALL_MIN_R, below * 0.55)
+    hi = max(lo, below * 0.85)
+    return min(max(raw, lo), hi)
+
+
 class Balls:
     """Everything the engine needs to run the ball interactions.
 
@@ -91,7 +106,10 @@ class Balls:
             return
         self.rolling.x = x
         self.rolling.y = y
-        self.rolling.r = min(self.rolling.r + absorbed * 0.10,
+        # Growth share: thin window ridges carry less snow than the
+        # taskbar cap, so a rolled ball converts more of what it eats
+        # into radius to stay visibly rewarding on any surface.
+        self.rolling.r = min(self.rolling.r + absorbed * 0.22,
                              config.BALL_MAX_R)
 
     def release(self, x: float, y: float, shelf_y: float | None) -> None:
@@ -99,25 +117,33 @@ class Balls:
 
         What: clears the rolling slot; if the ball overlaps a resting
         ball it merges into that spot's stack (creating or growing a
-        Snowman), otherwise it rests anchored to shelf_y.
+        Snowman), otherwise it rests anchored to shelf_y. Stack merges
+        are generous (a full ball-width of tolerance) and every tier
+        keeps at least BALL_MIN_R so no snowman ever grows a crumb
+        head.
         Why: dropping a ball onto a ball is how the reference apps
-        stack tiers — merging on overlap means the user never has to
-        aim precisely, and SNOWMAN_TIERS decides when it is complete.
+        stack tiers — the user should never have to pixel-aim, and a
+        finished snowman must read as three real balls.
         """
         ball = self.rolling
         if ball is None:
             return
         self.rolling = None
+        ball.r = max(ball.r, config.BALL_MIN_R)
         anchor = shelf_y if shelf_y is not None else y
         for man in self.snowmen:
-            if abs(ball.x - man.x) < ball.r + man.tiers[-1] + 4.0:
+            reach = ball.r + max(man.tiers[-1], config.BALL_MIN_R) + 8.0
+            if abs(ball.x - man.x) < reach:
                 if len(man.tiers) < config.SNOWMAN_TIERS:
-                    man.tiers.append(ball.r)
+                    man.tiers.append(_tier_radius(
+                        ball.r, man.tiers[-1]))
                 return
         for other in self.resting:
-            if abs(ball.x - other.x) < ball.r + other.r + 4.0:
-                self.snowmen.append(
-                    Snowman(x=other.x, y=anchor, tiers=[other.r, ball.r]))
+            if abs(ball.x - other.x) < ball.r + other.r + 8.0:
+                base = max(other.r, config.BALL_MIN_R)
+                self.snowmen.append(Snowman(
+                    x=other.x, y=anchor,
+                    tiers=[base, _tier_radius(ball.r, base)]))
                 self.resting.remove(other)
                 return
         ball.resting = True

@@ -93,6 +93,36 @@ def virtual_screen() -> tuple:
     return _to_logical(_physical_virtual_screen())
 
 
+def _hides_snow(hwnd) -> bool:
+    """Report whether this window can visually hide a ledge beneath it.
+
+    What: reads the extended style; click-through (WS_EX_TRANSPARENT)
+    and fully transparent layered windows (alpha 0) qualify as
+    NOT hiding anything.
+    Why: widget/HUD overlays — Rainmeter skins, transparent topmost
+    strips — are geometrically present but visually empty. Counting
+    them as occluders wiped every window ledge that happened to sit
+    under one, which read as "snow never lands on my windows"; the
+    same gate also stops snow piling on an invisible window.
+    """
+    GWL_EXSTYLE = -20
+    WS_EX_LAYERED = 0x00080000
+    WS_EX_TRANSPARENT = 0x00000020
+    try:
+        ex = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+    except Exception:
+        return True
+    if ex & WS_EX_TRANSPARENT:
+        return False
+    if ex & WS_EX_LAYERED:
+        alpha = ctypes.c_ubyte(0)
+        ok = ctypes.windll.user32.GetLayeredWindowAttributes(
+            hwnd, None, ctypes.byref(alpha), None)
+        if ok and alpha.value == 0:
+            return False
+    return True
+
+
 def get_window_tops(exclude_title: str = "baraf") -> list:
     """Collect the top edge of every visible, non-minimized window.
 
@@ -124,6 +154,10 @@ def get_window_tops(exclude_title: str = "baraf") -> list:
             if win32gui.GetClassName(hwnd) in desktop_classes:
                 return
         except win32gui.error:
+            return
+        # Invisible/click-through windows neither hold snow nor hide
+        # the windows under them — skip them entirely.
+        if not _hides_snow(hwnd):
             return
         left, top, right, bottom = _to_logical(
             win32gui.GetWindowRect(hwnd))
