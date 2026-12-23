@@ -7,11 +7,14 @@ Why: the overlay must be visible yet untouchable — Qt makes it borderless
 and see-through, Windows makes it click-through, paintEvent draws the snow.
 """
 
+import math
+
 import win32con
 import win32gui
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen,
-                           QPixmap, QPolygonF, QRadialGradient)
+from PySide6.QtGui import (QColor, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QPixmap, QPolygonF,
+                           QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
 from . import config, desktop
@@ -262,28 +265,40 @@ class Overlay(QWidget):
     def _draw_ball(self, painter, x: float, y: float, r: float) -> None:
         """Paint one snowball the reference way: shaded sphere.
 
-        What: a soft shadow ellipse under the ball, then the body as a
-        radial gradient — bright highlight up-left, cool gray-blue at
-        the lower rim.
-        Why: hero-3's balls read as "rounded with subtle gray-blue
-        shading and a faint shadow beneath, not flat" — the gradient
-        and shadow are what make a white circle read as a 3D object
-        sitting on snow instead of a sticker.
+        What: a soft shadow ellipse under the ball, a linear gradient
+        from cool gray-blue at the lower-left to white at the
+        upper-right, and a ring of tiny white sparkle dots for texture.
+        Why: the reference ball is "rounded with subtle gray-blue
+        shading and a faint shadow beneath, not flat" and carries a
+        fine sparkle grain; together they read as a 3D snow clump
+        sitting on the ledge instead of a sticker.
         """
         # Shadow: slightly wider than the ball, sunk below its base.
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(60, 70, 90, 60))
         painter.drawEllipse(int(x - r * 1.05), int(y + r * 0.35),
                             int(r * 2.1), int(r * 0.9))
-        # Body: radial highlight centered up-left of the sphere.
-        grad = QRadialGradient(
-            QPointF(x - r * 0.35, y - r * 0.4), r * 1.6)
-        grad.setColorAt(0.0, QColor(255, 255, 255, 252))
-        grad.setColorAt(0.55, QColor(242, 246, 252, 240))
-        grad.setColorAt(1.0, QColor(196, 208, 228, 226))
+        # Body: diagonal shade, dark lower-left -> white upper-right.
+        grad = QLinearGradient(QPointF(x - r, y + r),
+                               QPointF(x + r, y - r))
+        grad.setColorAt(0.0, QColor(179, 212, 239, 240))
+        grad.setColorAt(1.0, QColor(255, 255, 255, 248))
         painter.setBrush(grad)
         painter.drawEllipse(int(x - r), int(y - r),
                             int(r * 2), int(r * 2))
+        # Sparkle grain: dots on two alternating radii, golden-angle
+        # spread, only once the ball is big enough to carry them.
+        if r > 5.0:
+            painter.setBrush(QColor(255, 255, 255, 225))
+            for i in range(13):
+                theta = i * 2.4
+                dist = r * (0.66 if i % 2 else 0.42)
+                sr = max(0.55, r * 0.035)
+                cx = x + math.cos(theta) * dist
+                cy = y + math.sin(theta) * dist
+                painter.drawEllipse(int(cx - sr), int(cy - sr),
+                                    max(1, int(sr * 2)),
+                                    max(1, int(sr * 2)))
 
     def _draw_crystal(self, painter, pen: QColor, flake) -> None:
         """Paint one six-armed snow crystal.
@@ -347,32 +362,76 @@ class Overlay(QWidget):
                                 int(r * 2), int(r * 2))
             centers.append((man.x, cy, r))
             prev_r = r
-        # A faint rim per tier: pure-white-on-white junctions read as
-        # one blob; the soft edge is what separates the spheres.
-        rim = QColor(190, 205, 225, 90)
+        # A crisper rim per tier plus a contact shadow under each upper
+        # tier: pure-white-on-white junctions read as one blob without
+        # them, and the reference spheres are clearly modeled.
+        rim = QColor(172, 190, 214, 130)
         painter.setPen(rim)
         painter.setBrush(Qt.NoBrush)
         for (cx, cyy, r) in centers:
             painter.drawEllipse(int(cx - r), int(cyy - r),
                                 int(r * 2), int(r * 2))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(60, 70, 90, 45))
+        for i in range(1, len(centers)):
+            (cx, cyy, r) = centers[i]
+            below = centers[i - 1][2]
+            painter.drawEllipse(int(cx - below * 0.55),
+                                int(cyy + r * 0.55),
+                                int(below * 1.1),
+                                max(2, int(below * 0.25)))
         if len(centers) >= config.SNOWMAN_TIERS and centers:
             top_x, top_y, top_r = centers[-1]
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(28, 32, 40))
+            # Eyes: two coal dots.
+            painter.setBrush(QColor(38, 48, 61))
             eye = max(2.0, top_r * 0.16)
             for side in (-1, 1):
                 painter.drawEllipse(
-                    int(top_x + side * top_r * 0.35 - eye / 2),
+                    int(top_x + side * top_r * 0.31 - eye / 2),
                     int(top_y - top_r * 0.25 - eye / 2),
                     int(eye), int(eye))
-            nose = QPolygonF([
-                QPointF(top_x, top_y - top_r * 0.05),
-                QPointF(top_x + top_r * 0.55, top_y + top_r * 0.02),
-                QPointF(top_x, top_y + top_r * 0.18)])
-            painter.setBrush(QColor(235, 140, 60))
-            painter.drawPolygon(nose)
-            # Scarf: a red band wrapped at the neck (the seam between
-            # the head and the tier below), with a short hanging tail.
+            # Smile: a stroked arc, legible at any head size (dot rows
+            # vanish into the shading at small scales).
+            pen = QPen(QColor(38, 48, 61))
+            pen.setWidthF(max(1.4, top_r * 0.09))
+            pen.setCapStyle(Qt.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            span = top_r * 1.15
+            painter.drawArc(int(top_x - span / 2),
+                            int(top_y + top_r * 0.02),
+                            int(span), int(top_r * 0.62),
+                            200 * 16, 140 * 16)
+            painter.setPen(Qt.NoPen)
+            # Carrot nose: curved taper pointing right.
+            nose = QPainterPath()
+            nose.moveTo(top_x - top_r * 0.16, top_y + top_r * 0.06)
+            nose.quadTo(top_x + top_r * 0.20,
+                        top_y + top_r * 0.08,
+                        top_x + top_r * 0.96,
+                        top_y - top_r * 0.17)
+            nose.quadTo(top_x + top_r * 0.18,
+                        top_y - top_r * 0.26,
+                        top_x - top_r * 0.15,
+                        top_y - top_r * 0.24)
+            nose.closeSubpath()
+            painter.setBrush(QColor(255, 126, 34))
+            painter.drawPath(nose)
+            # Top hat: brim, crown, and a red band, coal-dark.
+            coal = QColor(38, 48, 61)
+            painter.setBrush(coal)
+            painter.drawRoundedRect(
+                int(top_x - top_r * 0.80), int(top_y - top_r * 0.98),
+                int(top_r * 1.60), int(top_r * 0.24), 3, 3)
+            painter.drawRoundedRect(
+                int(top_x - top_r * 0.51), int(top_y - top_r * 1.66),
+                int(top_r * 1.02), int(top_r * 0.68), 2, 2)
+            painter.setBrush(QColor(212, 31, 54))
+            painter.drawRect(
+                int(top_x - top_r * 0.51), int(top_y - top_r * 1.20),
+                int(top_r * 1.02), int(top_r * 0.15))
+            # Scarf: band at the neck plus a hanging tail.
             mid_x, mid_y, mid_r = centers[-2]
             neck_y = top_y + top_r * 0.92
             band = QPolygonF([
@@ -389,7 +448,7 @@ class Overlay(QWidget):
                 QPointF(mid_x + mid_r * 0.18, neck_y + top_r * 1.05)])
             painter.drawPolygon(tail)
             # Buttons: three dark dots down the middle tier's front.
-            painter.setBrush(QColor(28, 32, 40))
+            painter.setBrush(QColor(38, 48, 61))
             btn = max(1.6, mid_r * 0.14)
             for k in (-0.28, 0.06, 0.38):
                 painter.drawEllipse(
