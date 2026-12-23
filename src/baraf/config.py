@@ -38,9 +38,10 @@ SWAY_FREQ_MAX = 1.5
 FLAKE_SIZE_MIN = 2.5
 FLAKE_SIZE_MAX = 6.5
 
-# Pile columns, Snowhush-style: per-column heights instead of one flat bar
-# (theirs are 2px; ours are wider to stay cheap in Python).
-PILE_COLUMN_WIDTH = 8.0
+# Pile columns: per-column heights instead of one flat bar. 4px (the
+# reference runs 2px) keeps crests fine-grained enough that smoothing
+# reads as one continuous drift; 8px columns left visible steps.
+PILE_COLUMN_WIDTH = 4.0
 # Ledge inset: shrink window-top spans so snow stops short of edge pixels.
 # (Matches Snowhush, whose LEDGE_INSET is 0.0 — applied but zero.)
 LEDGE_INSET = 0.0

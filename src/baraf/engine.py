@@ -407,7 +407,6 @@ class Engine:
         # Eat the whole swept path this frame, not just the columns
         # under the center — a cursor tick is 10-20px of travel and a
         # teleport-sampled footprint hops straight over thin snow.
-        absorbed = self._ball_absorb(ball, x_from, self.cursor.x)
         # A ball riding a window ledge stays ON that ledge: clamp the
         # roll to the shelf span so it never wanders past the window's
         # edges into thin air (the reference balls track surfaces).
@@ -416,7 +415,18 @@ class Engine:
         if ride is not None:
             roll_x = min(max(roll_x, ride.left + ball.r * 0.5),
                         ride.right - ball.r * 0.5)
-        self.balls.roll_to(roll_x, self.cursor.y, absorbed)
+        # Interpolate along the path instead of teleporting to the
+        # cursor once per frame: several small substeps make the roll
+        # read as one continuous motion and keep absorption even when
+        # the cursor jumps (the reference engine interpolates too).
+        dx_total = roll_x - x_from
+        dist = abs(dx_total)
+        steps = max(1, min(6, int(dist / 6.0) + 1))
+        for k in range(1, steps + 1):
+            sx = x_from + dx_total * (k / steps)
+            absorbed = self._ball_absorb(
+                ball, ball.x if k > 1 else x_from, sx)
+            self.balls.roll_to(sx, self.cursor.y, absorbed)
 
     def _surface_under(self, ball):
         """Find the ledge a released or rolling ball belongs to.
@@ -533,10 +543,10 @@ class Engine:
             if shelf.role.startswith("bottom"):
                 continue
             key = self._key(idx)
-            # The drift rides its window while it sheds — columns travel
-            # the exact drag distance, then melt at the shed rate.
+            # Slow move: the drift simply rides its window. No shed is
+            # started here — only a fast fling sheds (and if one is
+            # already shedding from a fast segment, it keeps its rate).
             self.pile.shift(key, shelf, dx)
-            self._begin_shed(key, shelf, config.SHED_TIME_SLOW)
         self._shed_step(dt)
 
         self._track_bottom()
