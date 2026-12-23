@@ -16,10 +16,12 @@ from . import config
 class Flake:
     """A single falling flake.
 
-    What: position (x, y), fall speed (pace), sway state (phase, amplitude,
-    frequency), and draw size.
-    Why: pace + sway per flake is the whole v1 "fall" look — no two flakes
-    fall alike, which reads as soft snow instead of a grid.
+    What: position (x, y), fall speed (pace), sway state (phase,
+    amplitude, frequency), draw size, and kind — soft dot or crystal.
+    Why: pace + sway per flake is the whole v1 "fall" look — no two
+    flakes fall alike, which reads as soft snow instead of a grid;
+    the rare six-armed crystal kind is the reference's second flake
+    species and keeps a dense storm from reading as a dot field.
     """
 
     x: float
@@ -29,12 +31,17 @@ class Flake:
     sway_amplitude: float
     sway_frequency: float
     size: float
+    kind: int = 0  # 0 soft dot, 1 six-armed crystal
+
+
+# Share of flakes that are crystals rather than dots (reference mix).
+CRYSTAL_CHANCE = 0.05
 
 
 def new_flake(left: float, right: float, top: float) -> Flake:
     """Spawn a flake just above `top` at a random x between left and right.
 
-    What: builds a Flake with randomized pace, sway, and size.
+    What: builds a Flake with randomized pace, sway, size, and kind.
     Why: spawning above the edge hides pop-in, and the span args let the
     engine respawn across the whole virtual screen — or along one shelf for
     slide-off spray — with a single function.
@@ -51,6 +58,7 @@ def new_flake(left: float, right: float, top: float) -> Flake:
         ),
         sway_frequency=random.uniform(config.SWAY_FREQ_MIN, config.SWAY_FREQ_MAX),
         size=random.uniform(config.FLAKE_SIZE_MIN, config.FLAKE_SIZE_MAX),
+        kind=1 if random.random() < CRYSTAL_CHANCE else 0,
     )
 
 

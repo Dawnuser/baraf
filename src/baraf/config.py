@@ -15,17 +15,17 @@ FLAKE_COUNT = 400
 FALL_SPEED_MIN = 40.0
 FALL_SPEED_MAX = 110.0
 
-# Modes: the three reference snow versions. Light: sparse and gentle.
-# Heavy: dense, a touch faster (hero-3's checked mode — round dots,
-# never lines). Blizzard: dense PLUS a strong gusty sideways wind so
-# the whole storm travels on a clear diagonal — still round flakes,
-# matching every reference frame.
+# Modes: the three reference snow versions, named exactly like the
+# reference panel. Gentle: sparse and gentle. Snowfall: the default
+# steady storm (round dots + crystals). Blizzard: dense PLUS a strong
+# gusty sideways wind so the whole storm travels on a clear diagonal
+# — still round flakes, matching every reference frame.
 MODES = {
-    "light": {"flakes": 220, "speed": 1.0, "wind": 0.0},
-    "heavy": {"flakes": 520, "speed": 1.1, "wind": 0.0},
+    "gentle": {"flakes": 220, "speed": 1.0, "wind": 0.0},
+    "snowfall": {"flakes": 520, "speed": 1.1, "wind": 0.0},
     "blizzard": {"flakes": 620, "speed": 1.25, "wind": 240.0},
 }
-DEFAULT_MODE = "heavy"
+DEFAULT_MODE = "snowfall"
 
 # Sway: sideways sine wobble so fall looks soft, not mechanical.
 SWAY_AMPLITUDE_MIN = 10.0

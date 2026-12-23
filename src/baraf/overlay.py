@@ -10,8 +10,8 @@ and see-through, Windows makes it click-through, paintEvent draws the snow.
 import win32con
 import win32gui
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPolygonF,
-                           QRadialGradient)
+from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPen,
+                           QPixmap, QPolygonF, QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
 from . import config, desktop
@@ -75,6 +75,34 @@ class Overlay(QWidget):
         # Display-side smoothed drift heights, per shelf key: painting
         # eases toward the engine's true heights instead of snapping.
         self._disp: dict = {}
+        # Soft flake sprite, pre-rendered once (reference renderer spec:
+        # radial white core fading through near-white into pale blue at
+        # zero alpha — a glow, not a hard-edged dot).
+        self._sprite = self._build_sprite()
+
+    def _build_sprite(self) -> QPixmap:
+        """Pre-render the soft-dot texture every flake is drawn with.
+
+        What: a 32px pixmap with a radial gradient — white core,
+        near-white at 54%, pale blue fading to fully transparent at
+        the rim.
+        Why: the reference draws every dot and powder puff from one
+        such texture; a pre-rendered sprite keeps the per-flake cost
+        to a single scaled drawPixmap, which is what keeps a
+        600-flake blizzard at 60fps.
+        """
+        px = QPixmap(32, 32)
+        px.fill(Qt.transparent)
+        p = QPainter(px)
+        grad = QRadialGradient(16.0, 16.0, 15.0)
+        grad.setColorAt(0.0, QColor(255, 255, 255, 255))
+        grad.setColorAt(0.54, QColor(248, 252, 255, 237))
+        grad.setColorAt(1.0, QColor(216, 237, 255, 0))
+        p.setBrush(grad)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(0, 0, 32, 32)
+        p.end()
+        return px
 
     def set_state(self, flakes: list, pile, shelves: list, balls,
                   wind: float = 0.0) -> None:
@@ -107,7 +135,8 @@ class Overlay(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         if self._pile is not None:
-            snow = QColor(255, 255, 255, 220)
+            # Reference pile color: pale blue-white, not pure white.
+            snow = QColor(242, 248, 255, 235)
             painter.setBrush(snow)
             painter.setPen(Qt.NoPen)
             for idx, shelf in enumerate(self._shelves):
@@ -185,26 +214,38 @@ class Overlay(QWidget):
                                         Qt.IntersectClip)
                     painter.drawPath(path)
                     painter.restore()
-        dot = QColor(255, 255, 255, 200)
-        # All modes render round dots — hero-3.mp4 shows even the
-        # heaviest wind as round flakes traveling diagonally; line
-        # streaks read as "lines going here and there", not snow.
-        painter.setPen(Qt.NoPen)
-        dim = QColor(255, 255, 255, 130)
-        painter.setBrush(dim)
+        # Flakes: the reference renderer's two species. Most are the
+        # pre-rendered soft glow sprite (never a hard-edged dot); a few
+        # are six-armed crystals that rotate slowly on their sway
+        # phase. Small dots draw dimmer for depth, all in one pass
+        # with no per-flake state changes.
+        sprite = self._sprite
+        # The glow extends past the flake's nominal size (the reference
+        # texture is 32px for a few-px flake) — draw at 1.5x so the soft
+        # halo survives downscaling instead of collapsing into a speck.
+        painter.setOpacity(0.62)
         for flake in self._flakes:
-            if flake.size >= 4.5:
+            if flake.kind != 0 or flake.size >= 4.5:
                 continue
-            r = flake.size / 2.0
-            painter.drawEllipse(int(flake.x - r), int(flake.y - r),
-                                int(flake.size), int(flake.size))
-        painter.setBrush(dot)
+            d = flake.size * 1.5
+            painter.drawPixmap(int(flake.x - d / 2.0),
+                               int(flake.y - d / 2.0),
+                               int(d), int(d), sprite)
+        painter.setOpacity(1.0)
         for flake in self._flakes:
-            if flake.size < 4.5:
+            if flake.kind != 0 or flake.size < 4.5:
                 continue
-            r = flake.size / 2.0
-            painter.drawEllipse(int(flake.x - r), int(flake.y - r),
-                                int(flake.size), int(flake.size))
+            d = flake.size * 1.5
+            painter.drawPixmap(int(flake.x - d / 2.0),
+                               int(flake.y - d / 2.0),
+                               int(d), int(d), sprite)
+        painter.setRenderHint(QPainter.Antialiasing)
+        crystals = [f for f in self._flakes if f.kind == 1]
+        if crystals:
+            pen = QColor(243, 250, 255)
+            for flake in crystals:
+                self._draw_crystal(painter, pen, flake)
+        painter.setRenderHint(QPainter.Antialiasing, False)
         # Balls and snowmen sit on top of everything, shaded like the
         # reference — a radial highlight, a cool gray-blue base, and a
         # soft shadow beneath, never flat white stickers.
@@ -243,6 +284,33 @@ class Overlay(QWidget):
         painter.setBrush(grad)
         painter.drawEllipse(int(x - r), int(y - r),
                             int(r * 2), int(r * 2))
+
+    def _draw_crystal(self, painter, pen: QColor, flake) -> None:
+        """Paint one six-armed snow crystal.
+
+        What: six arms rotated a sixth of a turn apart, each with two
+        side branches, stroked thin in pale ice-blue; the whole star
+        rotates slowly with the flake's sway phase.
+        Why: the reference renders a second flake species — crisp
+        little star crystals among the soft dots — and that mix is a
+        large part of why their storm reads as snow instead of dots.
+        """
+        radius = flake.size * 1.45
+        painter.save()
+        painter.translate(flake.x, flake.y)
+        painter.rotate(-flake.sway_phase * 57.2958)
+        p = QPen(pen)
+        p.setWidthF(max(0.45, radius * 0.11))
+        painter.setPen(p)
+        painter.setBrush(Qt.NoBrush)
+        for _ in range(6):
+            painter.rotate(60.0)
+            painter.drawLine(0, 0, 0, int(radius))
+            painter.drawLine(int(-radius * 0.23), int(radius * 0.76),
+                             0, int(radius * 0.52))
+            painter.drawLine(0, int(radius * 0.52),
+                             int(radius * 0.23), int(radius * 0.76))
+        painter.restore()
 
     def _draw_snowman(self, painter, man) -> None:
         """Paint a finished snowman the reference way.

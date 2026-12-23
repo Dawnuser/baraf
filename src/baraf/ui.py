@@ -107,11 +107,13 @@ class ControlPanel(QWidget):
                             % TEXT_MAIN)
         root.addWidget(title)
 
-        # The three reference versions, Fulgy-style preset buttons —
-        # a fixed weather per click instead of raw density/speed dials.
+        # The three reference versions, named exactly like the
+        # reference panel — a fixed weather per click instead of raw
+        # density/speed dials.
         mode_row = QHBoxLayout()
         self.mode_buttons = {}
-        for name, label in (("light", "Light"), ("heavy", "Heavy"),
+        for name, label in (("gentle", "Gentle"),
+                            ("snowfall", "Snowfall"),
                             ("blizzard", "Blizzard")):
             btn = QPushButton(label)
             btn.setCheckable(True)
